@@ -1,0 +1,44 @@
+HOLOGRAPHIC POSTCARDS — CS180/280A FINAL PROJECT
+
+SELECTED CHOICES
+• Part 4: Option A — artifact-aware virtual camera movement.
+• Part 5: Middlebury 2014 Stereo Dataset, via official-source downloader.
+
+WHAT IS COMPLETE
+• Full renderer, inpainting, camera planner, baseline/optimized animations.
+• Interactive website with 3 built-in synthetic test scenes.
+• 9 passing unit/integration tests, synthetic metrics and preview video.
+• Initial proposal, 4-page paper, 7-slide presentation, evaluation protocol.
+• Download script for Middlebury and optional RGB-only depth estimation script.
+
+IMPORTANT LIMITATION
+Actual Middlebury files could not be downloaded from this workspace, so they are NOT included.
+The real-data benchmark and real-data user study have NOT been run. Do not claim they have.
+
+RUN THE INTERACTIVE DEMO
+1. Open a terminal inside this folder.
+2. Install: pip install -r requirements.txt
+3. Run:     python -m http.server 8000 --directory site
+4. Open:    http://localhost:8000
+
+RUN TESTS / REBUILD DEMO
+python -m pytest -q
+python -m hpostcards demo
+
+FETCH AND RUN THE REQUESTED MIDDLEBURY DATASET (internet access needed)
+python scripts/download_middlebury.py --scenes Adirondack Jadeplant Recycle
+python -m hpostcards build --scenes data/middlebury/Adirondack-perfect data/middlebury/Jadeplant-perfect data/middlebury/Recycle-perfect --site site
+python -m http.server 8000 --directory site
+
+USE A SINGLE RGB PHOTO (model weights downloaded on first run)
+pip install -r requirements-optional.txt
+python scripts/infer_rgb.py my_photo.jpg --output data/photos/my_photo
+python -m hpostcards build --scenes data/photos/my_photo --site site
+
+DELIVERABLES
+outputs/Holographic_Postcards_Workshop_Paper.pdf
+outputs/Holographic_Postcards_Presentation.pptx
+outputs/holographic_postcard_demo.mp4
+outputs/synthetic_benchmark_results.json
+outputs/gallery_overview.png
+README.md
