@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark"><title>TIME WEAVING — One frame, many moments.</title>
+<link rel="stylesheet" href="/web/style.css">
+</head>
+<body>
+<div class="grain"></div>
+<header class="topbar wrap"><div class="wordmark"><span class="logo-icon">◷</span><span>TIME<span class="accent">WEAVING</span></span></div><div class="top-right"><span class="tiny-circle"></span> MOTION STORY / MODE A <span class="beta">LOCAL STUDIO</span></div></header>
+<main class="wrap">
+ <section class="hero"><div class="eyebrow"><span class="line"></span> COMPUTER VISION / COMPUTATIONAL PHOTOGRAPHY</div><h1>One frame.<br><em>Many moments.</em></h1><p>Capture an entire movement inside one impossible photograph. Upload a short video, choose a story, and let motion-aware selection compose the moments that matter.</p><div class="hero-tags"><span>01 / EXTRACT</span><span>02 / SELECT</span><span>03 / COMPOSE</span></div></section>
+ <section class="studio-grid" aria-label="Motion Story studio">
+  <div class="panel side-panel">
+   <div class="section-label"><span class="number">01</span> SOURCE VIDEO</div>
+   <label id="dropzone" class="dropzone"><input id="fileInput" type="file" accept="video/mp4,video/quicktime,video/webm,video/x-msvideo,video/*" hidden>
+     <span class="upload-icon">↥</span><span class="drop-primary">Drop your video here</span><span class="drop-secondary">or click to browse · MP4, MOV, WebM · 120 MB max</span></label>
+   <div class="video-box" id="videoBox" hidden><video id="sourceVideo" muted controls playsinline preload="metadata"></video><div id="videoName" class="video-name"></div></div>
+   <div class="or-row"><span></span>OR<span></span></div>
+   <button id="demoBtn" class="demo-btn" type="button"><span class="play-triangle">▶</span><span><strong>Try the sample motion</strong><small>Original 6-second synthetic running sequence</small></span><span class="corner-arrow">↗</span></button>
+   <div class="section-label spacing-top"><span class="number">02</span> CREATIVE CONTROLS</div>
+   <div class="control-label"><label for="momentSlider">Number of moments</label><strong class="count" id="countLabel">5</strong></div>
+   <input id="momentSlider" class="range" type="range" min="2" max="10" step="1" value="5"><div class="range-markers"><span>2</span><span>6</span><span>10</span></div>
+   <label class="sub-label">COMPOSITION STYLE</label>
+   <div class="style-options" role="group" aria-label="Composition style"><button data-style="clean" class="style-btn" type="button"><strong>CLEAN</strong><small>Less overlap</small></button><button data-style="balanced" class="style-btn active" type="button"><strong>BALANCED</strong><small>Story first</small></button><button data-style="dynamic" class="style-btn" type="button"><strong>DYNAMIC</strong><small>Bold motion</small></button></div>
+   <details class="advanced"><summary>Advanced subject extraction <span>+</span></summary><label for="thresholdSlider">Foreground sensitivity · <output id="thresholdLabel">25</output></label><input id="thresholdSlider" class="range" type="range" min="8" max="60" value="25" step="1"><p>Lower values detect subtle changes but may include noise. Higher values isolate only stronger movement.</p></details>
+   <button id="generateBtn" class="primary" type="button" disabled><span id="generateText">CHOOSE A VIDEO TO BEGIN</span><span>↗</span></button>
+   <div id="status" class="status" aria-live="polite">All processing happens locally on your computer.</div>
+  </div>
+  <div class="panel preview-panel">
+   <div class="preview-head"><div class="section-label"><span class="number">03</span> THE COMPOSITION</div><span class="live-indicator"><span></span> PREVIEW</span></div>
+   <div class="hero-preview" id="previewShell"><div class="preview-placeholder" id="placeholder"><div class="floating-circles"><span></span><span></span><span></span><span></span><span></span></div><p>Your story appears here.</p><small>One photograph, several moments in time.</small></div><img id="resultImage" alt="Motion story composite" hidden><canvas id="clickCanvas" hidden></canvas><div class="image-bottom" id="imageHint" hidden>CLICK A SUBJECT TO FIND ITS MOMENT <span>↗</span></div></div>
+   <div class="result-section" id="resultSection" hidden>
+    <div class="switch-row"><span class="sub-label">COMPOSITION METHOD</span><div class="segmented"><button class="seg active" data-method="optimized">OPTIMIZED</button><button class="seg" data-method="uniform">FIXED INTERVAL</button></div></div>
+    <div class="stats" id="stats"></div>
+    <div class="timeline-head"><span class="sub-label">SELECTED MOMENTS</span><span id="momentTotal"></span></div><div id="timeline" class="timeline"></div>
+    <div class="actions"><a id="downloadBtn" class="download-btn" download="time_weaving.png">↓ DOWNLOAD POSTCARD</a><button id="compareBtn" class="secondary-btn">SHOW COMPARISON</button><button id="clearBtn" class="subtle-btn">CLEAR</button></div>
+   </div>
+  </div>
+ </section>
+ <section id="comparison" class="comparison" hidden><div class="comparison-header"><div><div class="eyebrow">EVALUATION / ABLATION</div><h2>See the difference.</h2></div><button id="closeCompare" class="secondary-btn">CLOSE ×</button></div><div class="compare-grid"><figure><figcaption>FIXED INTERVAL SAMPLING</figcaption><img id="uniformImage" alt="Uniform temporal baseline"><p>Moments equally spaced across the available foreground track.</p></figure><figure><figcaption>OUR OPTIMIZED SELECTION</figcaption><img id="optimizedImage" alt="Motion-aware optimized composition"><p>Balances motion diversity, mask overlap, temporal coverage, and subject quality.</p></figure></div></section>
+ <footer><div>TIME WEAVING <span>© MOTION STORY LAB</span></div><div>STATIC CAMERA RECOMMENDED · NO CLOUD UPLOAD · CPU FIRST</div></footer>
+</main>
+<script src="/web/app.js"></script>
+</body></html>
