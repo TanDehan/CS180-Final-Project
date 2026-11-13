@@ -224,22 +224,39 @@ def select_moments(moments:list[Moment],count:int=5,style:str='balanced',
     return sorted([pool[i] for i in selected],key=lambda m:m.time)
 
 
+def opacity_schedule(selected:list[Moment], oldest_opacity:float=0.35, newest_opacity:float=1.0) -> list[float]:
+    """Assign lower opacity to older moments and higher opacity to newer ones."""
+    if not selected:
+        return []
+    if len(selected) == 1:
+        return [float(newest_opacity)]
+    oldest_opacity=float(np.clip(oldest_opacity,0.0,1.0))
+    newest_opacity=float(np.clip(newest_opacity,oldest_opacity,1.0))
+    return [float(oldest_opacity + (newest_opacity-oldest_opacity)*i/(len(selected)-1))
+            for i in range(len(selected))]
+
+
 def render_composite(frames:list[np.ndarray],background:np.ndarray,
-                     selected:list[Moment]) -> tuple[np.ndarray,np.ndarray,dict]:
-    """Composite selected silhouettes on static background and paint click-ID map."""
+                     selected:list[Moment], oldest_opacity:float=0.35,
+                     newest_opacity:float=1.0) -> tuple[np.ndarray,np.ndarray,dict]:
+    """Composite selected silhouettes on static background and paint click-ID map.
+
+    Older selected moments are rendered more transparently, while newer moments
+    appear more opaque. This helps communicate temporal order in the final image.
+    """
     result=background.astype(np.float32).copy()
     clickmap=np.zeros(background.shape,dtype=np.uint8)
     H,W=background.shape[:2]
     occupancy=np.zeros((H,W),dtype=np.uint8)
     ratios=[]
-    for index,m in enumerate(selected,1):
+    opacities=opacity_schedule(selected, oldest_opacity, newest_opacity)
+    for index,(m,opacity) in enumerate(zip(selected, opacities),1):
         mask=(m.mask>0).astype(np.uint8)*255
         overlap=float(np.count_nonzero((occupancy>0)&(mask>0))/max(np.count_nonzero(mask),1))
         ratios.append(overlap)
         occupancy=np.maximum(occupancy,mask)
-        # feather 1.2px to remove harsh cutout jaggies
-        alpha=cv2.GaussianBlur(mask.astype(np.float32)/255.,(5,5),0.9)[:,:,None]
-        # Treat soft alpha edges as belonging to this selected moment.
+        # feather 1.2px to remove harsh cutout jaggies, then scale by time-based opacity
+        alpha=(cv2.GaussianBlur(mask.astype(np.float32)/255.,(5,5),0.9)*opacity)[:,:,None]
         source=frames[m.frame_index].astype(np.float32)
         result=alpha*source+(1-alpha)*result
         clickmap[mask>0,2]=index
@@ -251,6 +268,8 @@ def render_composite(frames:list[np.ndarray],background:np.ndarray,
         'mean_pose_center_distance':round(float(np.mean([
             np.linalg.norm(np.subtract(a.center,b.center)) for i,a in enumerate(selected) for b in selected[i+1:]])),4)
             if len(selected)>1 else 0.,
+        'oldest_opacity':round(float(opacities[0]),3) if opacities else 0.,
+        'newest_opacity':round(float(opacities[-1]),3) if opacities else 0.,
     }
 
 
@@ -273,9 +292,10 @@ def write_result(out_dir:str|Path, frames:list[np.ndarray],bg:np.ndarray,moments
             if thumb.shape[1]>260:
                 thumb=cv2.resize(thumb,(260,round(thumb.shape[0]*260/thumb.shape[1])),interpolation=cv2.INTER_AREA)
             cv2.imwrite(str(out/f'{method}_thumb_{idx}.jpg'),thumb,[cv2.IMWRITE_JPEG_QUALITY,85])
+            opacities=opacity_schedule(selected)
             entries.append({'id':idx+1,'t':round(m.time,3),'frame_index':m.frame_index,
                             'bbox':m.bbox,'center':m.center,'area':m.area,
-                            'quality':round(m.quality,3),
+                            'quality':round(m.quality,3),'opacity':round(opacities[idx],3),
                             'thumbnail':f'{method}_thumb_{idx}.jpg'})
         result['methods'][method]={'image':f'{method}.png','clickmap':f'{method}_map.png',
                                   'metrics':metrics,'moments':entries}
