@@ -1,124 +1,199 @@
-# Holographic Postcards
-### Artifact-aware camera trajectories for photographs with estimated depth
+# TIME WEAVING — Motion Story (Mode A)
 
-**Course:** UC Berkeley CS180/280A Fall 2026, final project · **Chosen specialization:** Option A, artifact-aware camera movement · **Chosen real-world evaluation data:** Middlebury 2014 Stereo Dataset.
+**A working local-first interactive website for composing a single photograph from multiple moments in a video.**
 
-This repository is a runnable research prototype. It includes the renderer, optimization, a standalone interactive gallery, synthetic integration tests, official Middlebury training-data downloader, an optional RGB-only Depth Anything V2 entry point, benchmark export, paper, and presentation. **Synthetic verification completed; Middlebury evaluation not executed in the creation workspace because external dataset downloads were unavailable.** No Middlebury metrics have been invented.
+This is an implementation of Mode A: one dominant moving subject, reconstructed static background, selectable narrative poses, and a downloadable *chronophotographic* composition. It compares a fixed-interval baseline with an optimized selection method. The website allows users to click a displayed subject to jump to the original timestamp, switch selection methods, change the number of moments, and choose among Clean, Balanced, and Dynamic composition styles.
 
-## Quick start: working demo (no download or pretrained weights)
+**No special camera, projector, cloud, paid API, or GPU is needed.** A CPU laptop works. A GPU is not used. The included original 6-second synthetic video makes the demo usable offline. Your own videos can be processed locally.
 
-From the project directory:
+## 1. Quick start
 
-```bash
-python -m pip install -r requirements.txt
-python -m pytest -q
-python -m hpostcards demo
-python -m http.server 8000 --directory site
-```
-
-Open **http://localhost:8000** in a browser. Select a scene, play the animation, or drag across the images to scrub. The left panel shows a *fixed full-range camera path*; the right panel shows the *artifact-constrained path*.
-
-The package includes a pre-rendered gallery for three **procedurally generated test scenes**, so you can run the web demo immediately without recomputing anything. These scenes are explicitly **not** Middlebury photographs.
-
-## Official Middlebury 2014 evaluation
-
-The [2014 Stereo Dataset](https://vision.middlebury.edu/stereo/data/scenes2014/) contains rectified left and right views, ground-truth disparity maps, and calibration. For example, the `Adirondack-perfect` folder includes `im0.png`, `im1.png`, `disp0.pfm`, and `calib.txt`.
-
-With access to the internet:
+Install **Python 3.10 or newer**. Open a terminal in this project folder.
 
 ```bash
-python scripts/download_middlebury.py --scenes Adirondack Jadeplant Recycle
-python -m hpostcards build --scenes \
-    data/middlebury/Adirondack-perfect \
-    data/middlebury/Jadeplant-perfect \
-    data/middlebury/Recycle-perfect \
-    --site site --width 700 --frames 25
-python -m http.server 8000 --directory site
+python -m venv .venv
+# Windows PowerShell:
+.venv\Scripts\Activate.ps1
+# macOS / Linux:
+source .venv/bin/activate
+
+pip install -r requirements.txt
+python run.py
 ```
 
-**Key scientific distinction:** The command above uses **Middlebury ground-truth disparity as input**. It is an *oracle-depth experiment*: it isolates renderer/camera-planner behavior, but does not demonstrate monocular depth estimation from RGB alone. The right view is used for **validation at the corresponding pose 1.0**. Never compare an optimized frame taken at pose 0.3 directly to a right image taken at pose 1.0 and claim superior reconstruction accuracy.
+Open **http://127.0.0.1:8000** in your browser. Do not open `web/index.html` directly: the website needs the Python API running.
 
-## Convert your own RGB photo (the complete single-image pathway)
-
-Optional pretrained model dependencies and internet access are required:
+If port 8000 is occupied, use:
 
 ```bash
-python -m pip install -r requirements-optional.txt
-python scripts/infer_rgb.py my_photo.jpg --output data/photos/my_photo
-python -m hpostcards build --scenes data/photos/my_photo --site site
-python -m http.server 8000 --directory site
+uvicorn server:app --host 127.0.0.1 --port 8001
 ```
 
-This uses [Depth Anything V2 Small (Hugging Face)](https://huggingface.co/depth-anything/Depth-Anything-V2-Small-hf) for relative depth; the model is not bundled with this project. Output is rescaled to a **heuristic disparity range**, because single-image depth is not calibrated stereo disparity. RGB-only photo scenes do **not** have a ground-truth second view, so PSNR/SSIM are not reported for those scenes.
+Then open http://127.0.0.1:8001.
 
-## Core method
+## 2. Using the website
 
-1. **Input:** RGB image and source-aligned disparity. Repair invalid disparity pixels, preserving relative depth discontinuities. Disparity from an actual stereo rig is in pixels; model-predicted relative depth is normalized to plausible artistic parallax.
-2. **Render:** For a camera offset `p`, forward-project pixel `(x,y)` to `(x-p*d(x,y), y)` and resolve overlaps with a near-surface z-buffer. Bilinear horizontal splats make subpixel positions smoother.
-3. **Fill:** Open or newly exposed pixels in the rendered view are marked in a mask and filled with OpenCV Telea inpainting. This is a lightweight approximation; large disocclusions remain visually unreliable.
-4. **Predict risk:** Build a projected occupancy mask for each candidate pose, estimate fraction of missing pixels, and estimate holes around high-gradient depth boundaries. Measure parallax as `|p| * (d90-d10)`.
-5. **Optimize:** Evaluate a 21-point camera grid and select the highest-parallax candidate that satisfies both user-defined hole and edge-hole budgets. If no nonzero candidate is feasible, the safe fallback is the zero pose.
-6. **Animate:** Use a cosine-eased, loopable out-and-back trajectory `p(t) = 0.5 * p_max * [1-cos(2*pi*t)]`. Export both optimized and fixed-baseline frames for a framework-free browser gallery.
+1. Click **Try the sample motion**, or drag an MP4, MOV, WebM, AVI, MKV, or M4V video into the upload area.
+2. Set **Number of moments** (2–10) and **Composition style**.
+3. Click **Generate Motion Story**.
+4. Compare **Optimized** and **Fixed Interval**.
+5. Click a subject or a timeline thumbnail to jump to the original video timestamp.
+6. Download the output PNG. The **Show Comparison** button displays the methods side by side.
+7. **Clear** deletes the processed job directory on the local server.
 
-### Optimization parameters
+### What videos work best?
 
-| CLI option | Default | Meaning |
-|---|---:|---|
-| `--hole-budget` | `0.04` | Max predicted missing-pixel fraction |
-| `--edge-budget` | `0.21` | Max fraction of depth-edge pixels that are holes |
-| `--fixed-amplitude` | `1.0` | Fixed baseline camera extent |
-| `--max-amplitude` | `1.0` | Optimizer search maximum |
-| `--width` | `700` | Maximum processed image width |
-| `--frames` | `25` | Frames in each animation |
+- **Fixed camera** (put your phone on a table / use a webcam or a static downloaded clip).
+- **One clearly separated moving subject** (person walking, cyclist crossing, animal running).
+- **5–15 seconds**, ideally landscape; avoid sharp camera pans, zooms and busy moving backgrounds.
+- MP4 (H.264) is the most portable format. Very large or codec-specific files may fail in OpenCV.
+- Source upload limit: **120 MB**. Processing is capped at 25 seconds, at most 120 sample frames, and 640-pixel width.
+- Most effective if the person changes position rather than running in place throughout.
 
-**This is constrained search, not a learned aesthetic score or a neural view-synthesis model.** The parallax/defect score in exported CSV is a diagnostic; the hard constraints, then maximum parallax, make the final selection.
+The automatic extraction is **not a neural person-segmentation model**. It is a temporal-median background subtraction pipeline and can fail when the camera moves, shadows are strong, or foreground and background look alike. Advanced controls let you adjust the pixel-change threshold. For the official DAVIS experiment, use supplied dataset object masks to avoid confounding pose selection with segmentation mistakes.
 
-## Experimental evaluation
+## 3. How it works
 
-The processed gallery generates `site/gallery.json` and `site/pose_scores.csv`. It reports:
+**Pipeline:** Decode video → estimate static background → extract dominant moving foreground mask → construct candidate pose/timestamp list → select K moments → composite cutouts → write per-pixel click-ID map → render interactive website.
 
-- Fixed vs. optimized endpoint displacement, depth parallax, predicted missing-pixel fraction, and depth-edge hole fraction.
-- At **pose 1.0 only**, image similarity to a real/synthetic paired right view: PSNR, SSIM, MAE, and MAE in initially covered pixels.
-- Per-scene charts and example renders, including a missing-pixel visualization.
+- **Background** = per-pixel median across sampled frames.
+- **Foreground** = RGB channel change from background, Gaussian smooth, threshold, morphology, dominant connected component, hole-fill.
+- **Moment quality** combines sharpness, area stability and edge clipping.
+- **Selection methods:**
+  - `uniform`: K equally spaced candidates from the valid tracked moments.
+  - `optimized`: deterministic greedy selection plus 3 rounds of local swaps, balancing subject overlap, position diversity, selected time span, minimum temporal gap, and pose quality.
+- **Compositing:** sorted-by-time cutouts layered over the reconstructed background with feathered mask boundaries.
+- **Interaction:** an auxiliary PNG stores the layer ID at each foreground pixel; the browser decodes that ID on click and seeks the source video to the recorded timestamp.
 
-To fairly measure visual preference, run a blinded user evaluation with at least 10 participants viewing randomized animations and record preference, naturalness, and perceived depth. **No such user study has yet been performed.**
+### Optimization objective
 
-## Project organization
+The implemented heuristic maximizes
 
 ```
-├── hpostcards/
-│   ├── core.py          # calibrated disparity, z-buffer renderer, scoring, optimizer
-│   ├── pipeline.py      # gallery export, fixed/optimized sequences, metrics
-│   ├── synthetic.py     # procedurally generated stereo test fixtures
-│   └── __main__.py      # CLI
+quality_weight * mean_subject_quality
++ diversity_weight * mean_bounded_center_distance
++ span_weight * selected_time_span_fraction
++ temporal_weight * minimum_time_gap_ratio
+- overlap_weight * mean_pairwise_foreground_IoU
+```
+
+Clean weighs overlap heavily; Dynamic emphasizes spatial diversity; Balanced sits between. This score is **a heuristic and is not a universally validated perceptual metric**. It can favor a poor visual composition for certain clips. It is a real implemented optimization, not an AI-generated image.
+
+### Why the comparison is meaningful
+
+The methods use identical input frames, foreground masks, compositing logic and count K. They differ **only in which timestamps they select**. This is a controlled ablation of selection policy, not a comparison of completely different software stacks.
+
+## 4. Demo and tests
+
+A bundled, synthetic video (`assets/demo_runner.mp4`) was programmatically generated by `generate_demo.py`. Its deliberately nonuniform subject trajectory produces repeated positions under fixed-interval sampling. It is an illustrative test, **not a benchmark on real footage**.
+
+Run the demonstration from command line:
+
+```bash
+python -m timeweave assets/demo_runner.mp4 --output outputs/my_result --moments 5 --style balanced
+```
+
+Run automated tests (pytest is a development dependency):
+
+```bash
+pip install pytest httpx
+python -m pytest tests -q
+```
+
+Run the multi-style demo benchmark:
+
+```bash
+python scripts/benchmark_demo.py
+```
+
+Produces `outputs/demo_benchmark.csv` with subject overlap, center spread, time coverage, and pixel coverage for styles Clean/Balanced/Dynamic at K=3,5,7. **Low overlap alone is not equivalent to better aesthetics.** Compare images and gather human preference ratings as well.
+
+## 5. DAVIS 2017 evaluation (external dataset, not bundled)
+
+Official dataset/downloads: https://davischallenge.org/davis2017/code.html
+
+Download DAVIS 2017 **TrainVal Images and Annotations at 480p**. Unzip to a directory with this structure:
+
+```
+DAVIS/
+  JPEGImages/480p/<sequence_name>/00000.jpg ...
+  Annotations/480p/<sequence_name>/00000.png ...
+```
+
+Run the same selection algorithms using official ground-truth masks for one object:
+
+```bash
+python scripts/evaluate_davis.py \
+    --davis-root /path/to/DAVIS \
+    --sequence <sequence_name> \
+    --object-id 1 --moments 5 --style balanced \
+    --output outputs/davis_trial
+```
+
+On Windows PowerShell put this on one line or use backticks (`) instead of backslashes.
+
+The adapter treats palette indices as object IDs; 0 is background. The output includes `optimized.png`, `uniform.png`, masks, timestamps, and `davis_mask_evaluation.json`. The IoU result compares **automatic median-background extraction to official DAVIS segmentation masks**; the *composition* evaluation uses those official masks. The adapter expects one foreground object ID and does not perform robust multi-object tracking. For any DAVIS sequence, verify the selected object appears often enough and the camera is sufficiently steady for the temporal-median background.
+
+**As of project packaging, no official DAVIS benchmark has been run and none is claimed in the sample report.** Download rights and dataset license remain with the original provider.
+
+## 6. Project organization
+
+```
+Time_Weaving_Motion_Story/
+├── server.py                 FastAPI upload and processing endpoints
+├── run.py                    start the local app
+├── requirements.txt
+├── timeweave/
+│   ├── core.py               foreground extraction, optimizer and compositor
+│   ├── __main__.py           CLI runner
+│   └── __init__.py
+├── web/
+│   ├── index.html            complete interactive interface
+│   ├── style.css
+│   └── app.js
+├── assets/
+│   └── demo_runner.mp4      original H.264 synthetic sample
+├── generate_demo.py         recreate sample (ffmpeg preferred)
 ├── scripts/
-│   ├── download_middlebury.py   # fetch real scenes from official site
-│   ├── infer_rgb.py             # optional pretrained monocular depth
-│   └── export_video.py         # turn an exported sequence into MP4
-├── data/demo/            # synthetic paired source/target + disparity
-├── data/middlebury/      # empty until dataset download
-├── site/                 # offline-served interactive comparison website
-├── outputs/              # reports, preview chart, image, and video
-├── docs/                 # proposal, paper source, check-in guidance
-└── tests/                # pytest unit/integration tests
+│   ├── benchmark_demo.py    baseline/optimizer comparison
+│   └── evaluate_davis.py    official-DAVIS annotation adapter
+├── tests/
+│   ├── test_core.py
+│   └── test_api.py
+├── docs/
+│   ├── REPORT_DRAFT.md
+│   ├── PROPOSAL.md
+│   └── PRESENTATION_OUTLINE.md
+└── outputs/
+    ├── demo/               precomputed downloadable example images and timestamp maps
+    ├── demo_benchmark.csv
+    └── demo_comparison.png
 ```
 
-## Limitations and honest claims
+## 7. Scope and limitations
 
-- One left view plus disparity contains no true color values for occluded background; Telea completion synthesizes them and can fail.
-- Predicted **relative** depth is not metric geometry or calibrated stereo disparity. The RGB-only output demonstrates stylized parallax, not metrically accurate novel-view synthesis.
-- Actual Middlebury pair projection assumes calibrated **horizontal** movement. A full two-dimensional mouse-look or vertical stereo translation is outside this scoped implementation.
-- The website scrubs **pre-rendered camera views** rather than recomputing an arbitrary 3D scene in WebGL. It is interactive but not a six-degree-of-freedom reconstruction.
-- A shorter path can reduce predicted artifacts at the cost of less parallax. This is a tradeoff, not evidence of superior reconstruction at the same camera pose.
-- The completed synthetic benchmark is for software testing; the official Middlebury real-scene results require running the provided commands on downloaded data.
+- **Mode A only.** Dominant moving subject, no general multi-person scene synopsis.
+- **Stationary camera**, or very small camera jitter. No general camera registration implemented.
+- Foreground masks may contain shadows or omit a subject; complex occlusions are not reconstructed.
+- The renderer uses an ordinary 2D background and compositing, not a 3D model or a generative image model.
+- Optimizer is deterministic and locally searches candidate combinations, not a guaranteed global optimum.
+- The demo includes an intentionally easy scenario. Claims of real-world superiority require testing multiple DAVIS videos or user videos and conducting preference studies.
+- Video uploads and results are stored **only on your computer** under `outputs/<jobid>/` while the local server is running. Use Clear to delete an output job, or delete `outputs/` entries manually. No analytics or cloud API is used (the page optionally tries to load web fonts, but falls back to system fonts offline).
+- Browser interaction was implemented and the API was tested automatically; some locked-down environments can block automated browser navigation. Manual visual QA on your own browser is still recommended.
 
-## Primary references
+## 8. Team roles and final submission
 
-- Middlebury 2014 Stereo Datasets: https://vision.middlebury.edu/stereo/data/scenes2014/
-- Yang et al., Depth Anything V2, NeurIPS 2024: https://github.com/DepthAnything/Depth-Anything-V2
-- Shih et al., 3D Photography using Context-Aware Layered Depth Inpainting, CVPR 2020: https://shihmengli.github.io/3D-Photo-Inpainting/
-- OpenCV Telea inpainting: https://docs.opencv.org/4.x/df/d3d/tutorial_py_inpainting.html
+Suggested 4-person division: (1) segmentation and data curation, (2) selection objective/optimization, (3) compositing and artifact handling, (4) frontend, user study and evaluation. Everyone should understand all parts.
 
-## Academic reproducibility
+For the course, see `docs/PROPOSAL.md`, `docs/REPORT_DRAFT.md`, and `docs/PRESENTATION_OUTLINE.md`. These are **drafts and honest sample results**; they are not a substitute for real-data experiments or your team's final written analysis. For best presentation quality, collect 6–10 varied clips and compare final images side by side.
 
-Report exact data provenance, whether the depth input is oracle or predicted, pose scale, optimizer thresholds, and failure cases. Do not treat the synthetic test output as evidence that the system has been validated on the Middlebury benchmark.
+## 9. Prior work and inspiration
+
+- UC Berkeley CS180/280A Fall 2026 **Sequence Models** lecture: video textures / frame transitions (the class material supplied by the user).
+- Schödl et al., *Video Textures*, SIGGRAPH 2000 (temporal loops; different output goal).
+- Rav-Acha et al., *Making a Long Video Short: Dynamic Video Synopsis*, CVPR 2006 (related multi-time compositing).
+- Video volume / slit-scan and chronophotography: temporal photography precedents.
+- Official [DAVIS 2017](https://davischallenge.org/davis2017/code.html) for annotated video data.
+- OpenCV's [background subtraction tutorial](https://docs.opencv.org/4.x/d1/dc5/tutorial_background_subtraction.html) for classical motion segmentation.
+
+**Originality claim:** We implement a narrow, interpretable, user-controlled aesthetic selection heuristic for one-subject action stories and a local interactive experience. We do **not** claim invention of image compositing, video synopsis, temporal montage, background subtraction, or human pose tracking.
