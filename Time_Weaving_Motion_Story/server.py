@@ -12,6 +12,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 from timeweave.core import process_video
+from timeweave.video import process_trail_video
 
 ROOT=Path(__file__).resolve().parent
 OUTPUT=ROOT/'outputs'
@@ -24,16 +25,24 @@ app.mount('/assets',StaticFiles(directory=ROOT/'assets'),name='assets')
 
 @app.get('/')
 async def index():
-    return FileResponse(WEB/'index.html')
+    return FileResponse(WEB/'video.html')
 
 @app.get('/api/health')
 async def health():
     return {'ok':True,'name':'Time Weaving','version':'1.0.0'}
 
+async def render_job(src, jobdir, moments, style, threshold, output_mode, people_only):
+    if output_mode in {'video', 'activation'}:
+        return await run_in_threadpool(process_trail_video, src, jobdir, moments, threshold, output_mode == 'activation', people_only)
+    return await run_in_threadpool(process_video, src, jobdir, moments, style, threshold)
+
+
 @app.post('/api/process')
-async def process(file: UploadFile=File(...),moments:int=Form(5),style:str=Form('balanced'),threshold:float=Form(25)):
-    if moments<2 or moments>10:
-        raise HTTPException(400,'Moments must be between 2 and 10')
+async def process(file: UploadFile=File(...),moments:int=Form(5),style:str=Form('balanced'),threshold:float=Form(25),output_mode:str=Form('photo'),people_only:bool=Form(False)):
+    if output_mode not in {'photo','video','activation'}:
+        raise HTTPException(400,'Unknown output mode')
+    if moments<2 or moments>(10 if output_mode=='photo' else 16):
+        raise HTTPException(400,'Count outside the supported range for this mode')
     if style not in {'clean','balanced','dynamic'}:
         raise HTTPException(400,'Unknown composition style')
     if not 8<=threshold<=100:
@@ -55,7 +64,7 @@ async def process(file: UploadFile=File(...),moments:int=Form(5),style:str=Form(
                 dest.write(chunk)
         if total<100:
             raise ValueError('The uploaded video appears empty.')
-        result=await run_in_threadpool(process_video,src,jobdir,moments,style,threshold)
+        result=await render_job(src,jobdir,moments,style,threshold,output_mode,people_only)
         result['job_id']=job
         return result
     except ValueError as exc:
@@ -68,20 +77,24 @@ async def process(file: UploadFile=File(...),moments:int=Form(5),style:str=Form(
         await file.close()
 
 @app.post('/api/demo')
-async def demo(moments:int=Form(5),style:str=Form('balanced'),threshold:float=Form(25)):
-    if moments<2 or moments>10 or style not in {'clean','balanced','dynamic'} or not 8<=threshold<=100:
+async def demo(moments:int=Form(5),style:str=Form('balanced'),threshold:float=Form(25),output_mode:str=Form('photo'),people_only:bool=Form(False)):
+    if output_mode not in {'photo','video','activation'} or moments<2 or moments>(10 if output_mode=='photo' else 16) or style not in {'clean','balanced','dynamic'} or not 8<=threshold<=100:
         raise HTTPException(400,'Invalid demo settings')
     job=uuid.uuid4().hex[:12]
     jobdir=OUTPUT/job
     jobdir.mkdir(parents=True,exist_ok=True)
     try:
-        result=await run_in_threadpool(process_video,ROOT/'assets'/'demo_runner.mp4',jobdir,moments,style,threshold)
+        result=await render_job(ROOT/'assets'/'demo_runner.mp4',jobdir,moments,style,threshold,output_mode,people_only)
         result['job_id']=job
         result['demo']=True
         return result
     except ValueError as exc:
         shutil.rmtree(jobdir,ignore_errors=True)
         raise HTTPException(422,str(exc))
+
+    except Exception:
+        shutil.rmtree(jobdir,ignore_errors=True)
+        raise HTTPException(500,'Video processing failed.')
 
 @app.delete('/api/results/{job_id}')
 async def delete_job(job_id:str):

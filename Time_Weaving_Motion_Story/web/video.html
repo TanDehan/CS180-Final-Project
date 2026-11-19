@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Time Weaving | Motion trail video</title><link rel="stylesheet" href="/web/style.css">
+</head>
+<body><main class="wrap">
+<header class="topbar"><strong class="wordmark">Time Weaving</strong><a class="secondary-btn" href="/web/index.html">Photo studio</a></header>
+<section class="hero"><h1>Motion <em>trail video.</em></h1><p>Turn a short clip of one moving subject into a video with fading afterimages. Afterimages cycle through the hue wheel. A steady shot or gentle pan works best.</p></section>
+<div class="studio-grid"><form class="panel" id="controls"><fieldset id="inputs" style="border:0;padding:0;margin:0">
+<label class="section-label" for="source">Source video</label><input style="margin:16px 0;max-width:100%" id="source" type="file" accept="video/*">
+<button type="button" class="demo-btn" id="sample">Use sample runner</button>
+<label class="control-label" for="count">Afterimage count <output id="countLabel">8</output></label>
+<input class="range" type="range" id="count" min="2" max="16" value="8">
+<label class="control-label"><span>Half-speed activation and cool background</span><input type="checkbox" id="activate" checked></label>
+<label class="control-label" for="subjectMode">Trail subject <select id="subjectMode"><option value="person">Person only</option><option value="auto">Moving object</option></select></label>
+<details class="advanced"><summary>Subject extraction</summary><label for="threshold">Foreground threshold</label>
+<input id="threshold" type="number" min="8" max="100" value="25"><p>Lower values include subtler changes.</p></details>
+<button class="primary" disabled id="generate">Generate trail video</button></fieldset>
+<p class="status" id="status" aria-live="polite">Choose a clip or load the sample runner.</p></form>
+<section class="panel"><h2>Video preview</h2><video style="width:100%;background:#0b1417" controls playsinline id="preview"></video>
+<p><a hidden class="download-btn" id="download" download="time_weaving_trail.mp4">Download MP4</a> <button hidden type="button" class="secondary-btn" id="inspectHere">Inspect this frame</button></p></section></div>
+<section id="inspector" class="panel inspector" hidden aria-labelledby="inspectTitle">
+<h2 id="inspectTitle">Processing stages</h2>
+<div class="inspect-steps" id="stageButtons" aria-label="Processing stage"></div>
+<p class="inspect-note" id="stageExplanation"></p>
+<div class="inspect-screen" id="inspectScreen"><div class="inspect-view" id="inspectView"><video id="stageVideo" muted playsinline preload="auto"></video></div></div>
+<div class="inspect-tools"><button id="stagePlay" type="button">Play</button><button id="frameBack" type="button" aria-label="Previous frame">−1 frame</button>
+<input id="frameSlider" type="range" value="0" min="0" step="1" aria-label="Output frame">
+<button id="frameNext" type="button" aria-label="Next frame">+1 frame</button><output id="frameLabel"></output></div>
+<p id="frameInfo" class="inspect-note"></p><div class="pose-links" id="poseLinks"></div>
+</section></main><script src="/web/inspection.js"></script><script src="/web/video.js"></script></body></html>

@@ -1,3 +1,50 @@
+# Motion trail video edition
+
+For footage of people, use Python 3.10–3.12 on a platform with a compatible MediaPipe wheel. Run these commands in a fresh virtual environment from the folder containing run.py.
+
+```shell
+python -m pip install -r requirements-person.txt
+python run.py
+```
+
+Open http://127.0.0.1:8000, choose **Use sample runner** or upload a clip, select **Generate trail video**, then play or download the MP4. The Generate button uses the current renderer. Pre-rendered assets show the earlier renderer. The Photo studio link opens the previous still-image interface.
+
+### Inspecting extraction frame by frame
+
+After a render, play or scrub the six processing stages on a single timeline. Pause the main preview and select **Inspect this frame** to open that instant. Switch among Source, Background, Motion mask, Subject cutout, Afterimages and Composite. In Afterimages, select a contributing pose timestamp to jump to the cutout originally stored. The timestamp and frame count are on the output timeline, including slow motion. All six tiles come from the same rendering pass. The extra inspection video increases encoding time and disk usage; the Download MP4 control downloads the standalone final result.
+
+### Subject extraction
+
+The video path combines a registered background, strong and weak motion thresholds, and a person probability mask when the person dependencies are installed. GrabCut refines uncertain pixels using foreground and background color models. A source-guided filter softens boundaries. Backward optical flow carries recent person evidence between frames. On a missed detection, corroborated flow can protect the current subject for up to two frames; those inferred masks cannot seed new afterimages. A likely scene cut clears the history. During brief registration failures, saved poses follow consecutive-frame camera motion or hold their last placement and continue fading. The raw motion mask intentionally remains visible separately from the refined cutout in the inspector.
+
+The refinement adapts [GrabCut](https://www.microsoft.com/en-us/research/publication/grabcut-interactive-foreground-extraction-using-iterated-graph-cuts/) with automatic initialization and [guided image filtering](https://people.csail.mit.edu/kaiming/publications/eccv10guidedfilter.pdf). [Robust Video Matting](https://openaccess.thecvf.com/content/WACV2022/html/Lin_Robust_High-Resolution_Video_Matting_With_Temporal_Guidance_WACV_2022_paper.html) is related work on temporal guidance. Our implementation uses classical optical flow and the existing person model.
+
+### Updating the video studio
+
+The upload form defaults to Person only. Only a confirmed human silhouette can seed a trail, and graph-cut refinement is bounded by support from the person model and body landmarks. Choose Moving object for nonhuman subjects or the synthetic demo. The optional people_only API field defaults to false for older clients.
+
+The slider requests 2–16 distinct historical poses. Increasing it reduces the spacing required to store a new pose. The renderer draws recent visible poses in chronological order, easing the oldest layers down as new ones arrive. Layers can overlap at higher densities. The result reports both the requested count and peak drawn; the inspector lists individual pose timestamps. At entry, exit, scene changes or missed detections there may be fewer usable poses.
+
+The checked activation control slows the middle 70% of the input to half speed and fades in a cool background grade. The timing is a fraction of the clip, not a learned action detector. FFmpeg interpolates the source before the ghosts are added and retimes the audio when present. Disabling activation retains the vivid afterimages at normal speed. Registered masks determine which copies are visible.
+
+### Earlier camera-compensation update
+
+Add timeweave/motion.py. Replace timeweave/video.py and web/video.html. Restart the local server. No new packages are required for this update. The sample outputs are assets/sample_trail.mp4 and assets/pan_trail.mp4. Compare the latter with its input, assets/pan_runner.mp4, a simulated camera pan cropped from the synthetic runner.
+
+### How the new effect works
+
+Sparse Lucas–Kanade feature tracking and a RANSAC similarity transform align neighboring views. A median of registered frames estimates a local background. Each past silhouette is projected into the current camera view before blending. Unsupported borders are masked out. When anchor registration recovers, the renderer reconnects its coordinate system to the existing trail. The subject starts as the largest eligible moving component and subsequent frames favor motion near its previous position.
+
+Cast-shadow suppression compares a pixel to a brightness-scaled version of the registered background. A darker pixel with similar chromaticity is excluded from the ghost. Dark clothing can satisfy that rule too. The live image retains its original lighting and shadows.
+
+In timeweave/video.py, HUE_CYCLE_SECONDS controls time for a full rotation; HUE_SPREAD controls color spacing among simultaneous ghosts. Hue is assigned in HSV while brightness comes from the historical silhouette. EchoTrail.advance in timeweave/echo.py controls the displacement between copies. The video uses up to 30 fps, 640 pixels wide, and the first 25 seconds of supported short clips. Source audio is encoded as AAC when present.
+
+The camera model assumes much of the scene shares one apparent motion. Strong parallax, low light, multiple crossing people, or large independently moving background objects can break that assumption. The tests use synthetic footage.
+
+Research references: [OpenCV global motion estimation](https://docs.opencv.org/4.x/d4/d2c/group__videostab__motion.html), [Horprasert et al. on separating brightness and chromaticity](https://vast.uccs.edu/~tboult/frame/Horprasert/), and [OpenCV HSV conventions](https://docs.opencv.org/4.11.0/df/d9d/tutorial_py_colorspaces.html).
+
+## Original photo studio documentation
+
 # TIME WEAVING — Motion Story (Mode A)
 
 **A working local-first interactive website for composing a single photograph from multiple moments in a video.**
