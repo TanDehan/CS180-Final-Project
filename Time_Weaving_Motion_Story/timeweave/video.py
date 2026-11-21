@@ -1,8 +1,9 @@
 """Render delayed foreground cutouts over a moving source clip."""
+from .continuity import FramePair, PendingFrame
 from .inspection import StageRecorder
 from .echo import EchoTrail
 from .matting import MatteMemory, refine_cutout
-from .person import PersonMatte
+from .person import PersonMatte, connected_live_alpha
 from pathlib import Path
 import math
 import subprocess
@@ -81,6 +82,8 @@ def _render_frames(source, path, times, fps, count, threshold, silent_file, wind
     person_locked = False
     anchor = shot = -1
     center_world = None
+    pending = None
+    previous_capture_pose = None
     previous_frame = None
     previous_pose = basis = np.eye(3)
     reanchor = False
@@ -107,11 +110,15 @@ def _render_frames(source, path, times, fps, count, threshold, silent_file, wind
             if index != anchor:
                 anchor = index
                 reference, coverage = path.background(anchor)
-            step = camera_step(path.frames[anchor], frame)
             new_segment = path.shots[anchor] != shot
+            anchor_subject = None
+            if memory.alpha is not None and not (new_segment or reanchor):
+                to_anchor = path.poses[anchor] @ basis @ np.linalg.inv(previous_pose)
+                anchor_subject = cv2.warpAffine(memory.alpha, to_anchor[:2], (width, height))
+            step = camera_step(path.frames[anchor], frame, anchor_subject)
             bridge = None
             if previous_frame is not None and (new_segment or step is None or reanchor):
-                bridge = camera_step(previous_frame, frame)
+                bridge = camera_step(previous_frame, frame, memory.alpha)
             cut = (previous_frame is not None and bridge is None
                    and (new_segment or step is None or reanchor)
                    and scene_discontinuity(previous_frame, frame))
@@ -145,7 +152,7 @@ def _render_frames(source, path, times, fps, count, threshold, silent_file, wind
                 result += power * (grade - result)
             empty = np.zeros((height, width), np.uint8)
             aligned_bg = np.zeros_like(frame)
-            motion_mask = matte_mask = empty
+            motion_mask = empty
             ghost_view = np.zeros_like(frame, dtype=np.float32)
             visible = []
             extraction = "Camera alignment unavailable"
@@ -156,7 +163,6 @@ def _render_frames(source, path, times, fps, count, threshold, silent_file, wind
             if step is None:
                 if prior is not None:
                     alpha = np.uint8(prior * 0.7)
-                    matte_mask = alpha
                 memory.update(alpha, False)
                 extraction = "Alignment uncertain · retaining earlier poses"
             else:
@@ -199,7 +205,6 @@ def _render_frames(source, path, times, fps, count, threshold, silent_file, wind
                     person_locked = True
                 refined += int(used_person)
                 alpha = mask
-                matte_mask = alpha
                 if used_person:
                     extraction = "Person model + graph-cut refinement"
                 elif propagated:
@@ -210,28 +215,62 @@ def _render_frames(source, path, times, fps, count, threshold, silent_file, wind
                     extraction = "Pose unconfirmed · cutout withheld"
                 else:
                     extraction = "Motion mask fallback"
-                serial_before = trail.serial
-                if used_person or not person_locked:
-                    trail.advance(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), alpha, pose, t)
+            confirmed = step is not None and (used_person or not person_locked) and alpha.any()
+            capture = alpha if confirmed else empty
+            raw = matte.raw if step is not None and used_person else None
+            live_alpha = alpha
+            if raw is not None:
+                evidence = motion_mask if prior is None else np.maximum(motion_mask, prior)
+                live_alpha = connected_live_alpha(alpha, raw, evidence)
+            pair = None
+            past = None
+            if pending is not None:
+                if not cut and (pending.capture.any() or confirmed):
+                    pair = FramePair(pending.frame, frame)
+                    past = pair.transport(pending.alpha) if pending.capture.any() else None
+                future = pair.transport(live_alpha, from_next=True) if pair and confirmed else None
+                pending.write(writer, stages, future)
+            serial_before = trail.serial
+            owner = trail.history[-1] if trail.history else None
+            if confirmed:
+                trail.advance(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), capture, pose, t)
                 saved = trail.serial != serial_before
                 if saved:
                     stored_frames[serial_before] = written
+                if owner and pair and previous_capture_pose is not None and t-owner.time <= 0.25:
+                    sweep = pair.swept_mask(pending.capture,capture,
+                                             pose @ np.linalg.inv(previous_capture_pose))
+                    # Even when display sampling skips this timestamp, preserve
+                    # its actual silhouette as a lower-opacity intermediate.
+                    if not saved:
+                        sweep = np.maximum(sweep,capture)
+                    if sweep.any():
+                        to_owner = np.linalg.inv(pose @ owner.inverse_pose)
+                        patch = cv2.warpAffine(sweep,to_owner[:2],size)
+                        owner.fill = patch if owner.fill is None else np.maximum(owner.fill,patch)
+            previous_capture_pose = pose if confirmed else None
             if power:
                 visible = trail.visible(alpha, pose, t)
                 peak_echoes = max(peak_echoes, len(visible))
+                for echo, warp, _, strength in reversed(visible):
+                    if echo.fill is None:
+                        continue
+                    fill = cv2.warpAffine(echo.fill,warp,size)
+                    gray = np.full_like(fill,115)
+                    for layer in (ghost_view,result):
+                        paint_ghost(layer,gray,fill,echo.time,echo.serial,count,0.40*power*strength)
                 for echo, warp, exposed, strength in reversed(visible):
                     gray = cv2.warpAffine(echo.frame, warp, size)
                     paint_ghost(ghost_view, gray, exposed, echo.time, echo.serial, count,
                                 power * strength)
                     paint_ghost(result, gray, exposed, echo.time, echo.serial, count,
                                 power * strength)
-            result += alpha[:, :, None] / 255.0 * (frame - result)
-            composite = np.ascontiguousarray(np.clip(result, 0, 255).astype(np.uint8))
-            writer.send(composite)
-            stages.write(frame, aligned_bg, motion_mask, matte_mask, ghost_view, composite,
-                         {"mask": extraction, "saved": saved,
-                          "echoes": [stored_frames[echo.serial] for echo, *_ in visible]})
+            pending = PendingFrame(frame,aligned_bg,motion_mask,capture,live_alpha,past,ghost_view,result,
+                                   {"mask": extraction, "saved": saved,
+                                    "echoes": [stored_frames[e.serial] for e,*_ in visible]}, raw)
             written += 1
+        if pending is not None:
+            pending.write(writer, stages, None)
     finally:
         stages.writer.close()
         matte.close()

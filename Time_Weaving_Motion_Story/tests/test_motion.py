@@ -120,3 +120,19 @@ def test_requested_number_of_distinct_visible_poses():
             trail.advance(mask,mask,pose,i/30)
         visible = trail.visible(mask,pose,1.0)
         assert len({echo.serial for echo, *_ in visible}) == count
+
+
+def test_limb_motion_with_fixed_center_and_unchanged_bounds():
+    from timeweave.echo import EchoTrail
+
+    trail = EchoTrail(8)
+    base = np.zeros((100, 100), np.uint8)
+    base[25:80, 44:56] = 255
+    horizontal = base.copy()
+    horizontal[42:49, 20:80] = 255
+    diagonal = base.copy()
+    cv2.line(diagonal, (22, 28), (77, 63), 255, 6)
+    for i in range(15):
+        mask = horizontal if i < 6 else diagonal
+        trail.advance(mask, mask, np.eye(3), i/30)
+    assert trail.serial == 2

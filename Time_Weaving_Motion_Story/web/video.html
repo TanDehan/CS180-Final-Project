@@ -24,7 +24,8 @@
 <h2 id="inspectTitle">Processing stages</h2>
 <div class="inspect-steps" id="stageButtons" aria-label="Processing stage"></div>
 <p class="inspect-note" id="stageExplanation"></p>
-<div class="inspect-screen" id="inspectScreen"><div class="inspect-view" id="inspectView"><video id="stageVideo" muted playsinline preload="auto"></video></div></div>
+<label for="inspectZoom">Zoom (click image to center)</label> <select id="inspectZoom"><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option></select>
+<div class="inspect-screen" id="inspectScreen"><div class="inspect-view" id="inspectView"><div id="stageCrop"><video id="stageVideo" muted playsinline preload="auto"></video></div></div></div>
 <div class="inspect-tools"><button id="stagePlay" type="button">Play</button><button id="frameBack" type="button" aria-label="Previous frame">−1 frame</button>
 <input id="frameSlider" type="range" value="0" min="0" step="1" aria-label="Output frame">
 <button id="frameNext" type="button" aria-label="Next frame">+1 frame</button><output id="frameLabel"></output></div>

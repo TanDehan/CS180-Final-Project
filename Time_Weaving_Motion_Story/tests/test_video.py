@@ -16,14 +16,14 @@ def test_video_upload_and_playback(monkeypatch):
     last_frame = None
     index = -1
 
-    def interrupted_registration(previous, frame):
+    def interrupted_registration(previous, frame, subject=None):
         nonlocal index, last_frame
         if frame is not last_frame:
             index += 1
             last_frame = frame
         if 48 <= index <= 50:
             return None
-        return register(previous, frame)
+        return register(previous, frame, subject)
 
     monkeypatch.setattr(video, "camera_step", interrupted_registration)
     source = ROOT / "assets/demo_runner.mp4"

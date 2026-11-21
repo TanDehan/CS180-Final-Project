@@ -11,7 +11,7 @@ class StageRecorder:
         self.height = height
         self.tile_w = width + width % 2
         self.tile_h = height + height % 2
-        self.canvas = np.zeros((self.tile_h*2, self.tile_w*3, 3), np.uint8)
+        self.canvas = np.zeros((self.tile_h*3, self.tile_w*3, 3), np.uint8)
         self.writer = imageio_ffmpeg.write_frames(
             str(destination), (self.canvas.shape[1], self.canvas.shape[0]),
             fps=fps, pix_fmt_in="bgr24", codec="libx264", macro_block_size=1,
@@ -19,9 +19,15 @@ class StageRecorder:
                            "-g","15","-movflags","+faststart"])
         self.details = []
 
-    def write(self, source, background, motion, matte, echoes, composite, details):
+    def write(self, source, background, motion, matte, echoes, composite, details, protection, raw):
         cutout = np.uint8(source * (matte[:, :, None].astype(np.float32) / 255))
-        views = (source, background, motion, cutout, echoes, composite)
+        if raw is None:
+            raw = np.zeros_like(protection)
+        tint = np.zeros_like(source)
+        tint[:,:,1] = 255
+        weight = protection[:,:,None].astype(np.float32) * (0.48/255)
+        overlay = np.uint8(source + weight*(tint.astype(np.float32)-source))
+        views = (source, background, motion, cutout, echoes, composite, raw, protection, overlay)
         for i, view in enumerate(views):
             y, x = (i//3)*self.tile_h, (i%3)*self.tile_w
             region = self.canvas[y:y+self.height, x:x+self.width]

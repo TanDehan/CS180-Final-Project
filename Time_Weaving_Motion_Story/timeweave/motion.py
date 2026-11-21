@@ -3,12 +3,17 @@ import cv2
 import numpy as np
 
 
-def camera_step(previous, current):
+def camera_step(previous, current, subject=None):
     """Map previous image coordinates to current coordinates. None marks a broken track."""
     gray = cv2.cvtColor(previous, cv2.COLOR_BGR2GRAY)
     target = cv2.cvtColor(current, cv2.COLOR_BGR2GRAY)
     h, w = gray.shape
-    points = cv2.goodFeaturesToTrack(gray, 260, 0.01, max(4, min(h, w) // 40))
+    background = None
+    if subject is not None:
+        occupied = cv2.dilate(np.uint8(subject > 40), np.ones((9, 9), np.uint8))
+        background = np.uint8((occupied == 0) * 255)
+    points = cv2.goodFeaturesToTrack(gray, 260, 0.01, max(4, min(h, w) // 40),
+                                     mask=background)
     if points is not None and len(points) >= 12:
         moved, status, _ = cv2.calcOpticalFlowPyrLK(gray, target, points, None)
         back, reverse, _ = cv2.calcOpticalFlowPyrLK(target, gray, moved, None)

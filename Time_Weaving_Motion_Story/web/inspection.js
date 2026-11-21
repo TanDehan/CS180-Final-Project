@@ -6,9 +6,12 @@ const openInspection = (() => {
         ['Source', 'The working frame entering extraction. With activation enabled, this follows the half-speed output timeline.'],
         ['Background', 'The estimated background aligned to this frame. Black areas can indicate missing coverage or failed alignment.'],
         ['Motion mask', 'Strong changes seed the motion mask. Connected weaker changes can recover limbs. Check for missing feet, shadows, or pavement here.'],
-        ['Subject cutout', 'Source pixels weighted by the foreground mask used for compositing. Frame details identify person-guided graph cuts, short-term flow propagation, or the motion fallback.'],
-        ['Afterimages', 'The visible parts of stored poses, with their actual color and opacity, isolated on black. Select a pose below to inspect the cutout it came from.'],
-        ['Composite', 'The final frame after adding the trails and restoring the current subject.']
+        ['Subject cutout', 'The cutout eligible for capture on this frame. The composite can still protect the live subject using neighboring frames when capture is withheld.'],
+        ['Afterimages', 'Stored poses and their softer motion fill, after live-subject protection, isolated on black. Select a pose below to inspect the cutout it came from.'],
+        ['Composite', 'The final frame after adding the trails and restoring the current subject.'],
+        ['Person probability', 'Person-model output before clipping to the joints, for the accepted detection. Black when no detection was accepted.'],
+        ['Live protection', 'The exact mask used before export. White restores source pixels fully, gray partially, and black leaves the effect visible.'],
+        ['Protection overlay', 'Green shows live protection on the source frame. Inspect the raised limb and the background just outside its outline.']
     ];
     let data, selected = 0, index = 0, pending = null;
     const buttons = steps.map(([label], i) => {
@@ -18,10 +21,22 @@ const openInspection = (() => {
         el('stageButtons').append(b);
         return b;
     });
+    const view = el('inspectView');
+    const crop = el('stageCrop');
+    function zoomOrigin(x,y) {
+        crop.style.transformOrigin = (100*x)+'% '+(100*y)+'%';
+    }
+    el('inspectZoom').onchange = event => {
+        crop.style.transform = 'scale('+event.target.value+')';
+    };
+    view.addEventListener('pointerdown', event => {
+        const box = view.getBoundingClientRect();
+        zoomOrigin((event.clientX-box.left)/box.width,(event.clientY-box.top)/box.height);
+    });
     function select(i) {
         selected = i;
         buttons.forEach((b,j) => b.setAttribute('aria-pressed', String(i === j)));
-        video.style.transform = 'translate(' + (-(i%3)*100/3) + '%, ' + (-Math.floor(i/3)*50) + '%)';
+        video.style.transform = 'translate(' + (-(i%3)*100/3) + '%, ' + (-Math.floor(i/3)*100/3) + '%)';
         el('stageExplanation').textContent = steps[i][1];
         details();
     }

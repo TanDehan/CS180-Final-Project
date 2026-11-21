@@ -4,8 +4,19 @@ import cv2
 import numpy as np
 
 
+def connected_live_alpha(capture, raw, evidence):
+    """Recover supported pixels in raw-person components anchored to the cutout."""
+    candidate = (raw >= 145) & ((evidence > 45) | (capture > 100))
+    _, labels = cv2.connectedComponents(candidate.astype(np.uint8))
+    anchored = np.bincount(labels[capture > 150], minlength=int(labels.max())+1) >= 4
+    anchored[0] = False
+    recovered = np.uint8(np.clip((raw.astype(np.float32)-145)*255/70, 0, 255))
+    return np.maximum(capture, recovered * anchored[labels])
+
+
 class PersonMatte:
     def __init__(self):
+        self.raw = None
         self.model = None
         try:
             from mediapipe.solutions.pose import Pose
@@ -22,6 +33,7 @@ class PersonMatte:
             self.model.close()
 
     def refine(self, frame, mask, background=None, prior=None):
+        self.raw = None
         if self.model is None or (not mask.any() and prior is None):
             return mask, False
         evidence = mask if prior is None else np.maximum(mask, prior)
@@ -74,6 +86,8 @@ class PersonMatte:
             radius = max(2,round(scale*.04))
             envelope = cv2.dilate(envelope, cv2.getStructuringElement(cv2.MORPH_ELLIPSE,
                                    (2*radius+1,2*radius+1)))
+            self.raw = np.zeros_like(mask)
+            self.raw[region] = np.uint8(np.clip(probability,0,1)*255)
             probability = np.minimum(probability, cv2.GaussianBlur(envelope,(3,3),0)/255)
             alpha = np.zeros_like(mask)
             alpha[region] = np.uint8(np.clip((probability - 0.23) / 0.54, 0, 1) * 255)
