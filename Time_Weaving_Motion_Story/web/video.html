@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Time Weaving | Motion trail video</title><link rel="stylesheet" href="/web/style.css">
+</head>
+<body><main class="wrap">
+<header class="topbar"><strong class="wordmark">Time Weaving</strong><a class="secondary-btn" href="/web/index.html">Photo studio</a></header>
+<section class="hero"><h1>Motion <em>trail video.</em></h1><p>Turn a short clip of one moving subject into a video with fading green-to-blue afterimages. A steady shot or gentle pan works best.</p></section>
+<div class="studio-grid"><form class="panel" id="controls"><fieldset id="inputs" style="border:0;padding:0;margin:0">
+<label class="section-label" for="source">Source video</label><input style="margin:16px 0;max-width:100%" id="source" type="file" accept="video/*">
+<button type="button" class="demo-btn" id="sample">Use sample runner</button>
+<label class="control-label" for="count">Afterimage count <output id="countLabel">8</output></label>
+<input class="range" type="range" id="count" min="2" max="16" value="8">
+<label class="control-label"><span>Half-speed activation and cool background</span><input type="checkbox" id="activate" checked></label>
+<label class="control-label" for="subjectMode">Trail subject <select id="subjectMode"><option value="person">Person only</option><option value="auto">Moving object</option></select></label>
+<label class="control-label" for="extractionModel">Extraction model <select id="extractionModel"><option value="default">Standard</option><option value="sam_fast">SAM 2.1 Tiny (Fast)</option><option value="sam">SAM 2.1 Tiny (Full resolution)</option></select></label>
+<details class="advanced"><summary>Subject extraction</summary><label for="threshold">Foreground threshold</label>
+<input id="threshold" type="number" min="8" max="100" value="25"><p>Lower values include subtler changes.</p></details>
+<button class="primary" disabled id="generate">Generate trail video</button></fieldset>
+<p class="status" id="status" aria-live="polite">Choose a clip or load the sample runner.</p></form>
+<section class="panel"><h2>Video preview</h2><video style="width:100%;background:#0b1417" controls playsinline id="preview"></video>
+<p><a hidden class="download-btn" id="download" download="time_weaving_trail.mp4">Download MP4</a> <button hidden type="button" class="secondary-btn" id="inspectHere">Inspect this frame</button></p></section></div>
+<section id="inspector" class="panel inspector" hidden aria-labelledby="inspectTitle">
+<h2 id="inspectTitle">Processing stages</h2>
+<div class="inspect-steps" id="stageButtons" aria-label="Processing stage"></div>
+<p class="inspect-note" id="stageExplanation"></p>
+<label for="inspectZoom">Zoom (click image to center)</label> <select id="inspectZoom"><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option></select>
+<div class="inspect-screen" id="inspectScreen"><div class="inspect-view" id="inspectView"><div id="stageCrop"><video id="stageVideo" muted playsinline preload="auto"></video></div></div></div>
+<div class="inspect-tools"><button id="stagePlay" type="button">Play</button><button id="frameBack" type="button" aria-label="Previous frame">−1 frame</button>
+<input id="frameSlider" type="range" value="0" min="0" step="1" aria-label="Output frame">
+<button id="frameNext" type="button" aria-label="Next frame">+1 frame</button><output id="frameLabel"></output></div>
+<p id="frameInfo" class="inspect-note"></p><div class="pose-links" id="poseLinks"></div>
+</section>
+<section class="panel render-flow" aria-labelledby="flowTitle">
+<h2 id="flowTitle">How your motion trail was made</h2>
+<p id="flowSource" class="flow-source" hidden></p>
+<p id="flowStatus" role="status">Generate a trail video to see how your clip was processed.</p>
+<div id="flowFrames" hidden>
+    <div class="flow-controls">
+        <label for="flowSlider">Output frame</label>
+        <input id="flowSlider" type="range" min="0" step="1">
+        <output id="flowTime" for="flowSlider"></output>
+    </div>
+    <ol class="flow-stages" role="list">
+        <li><canvas role="img" aria-label="Input frame from the rendered timeline"></canvas><div><h3>Source frame</h3><p>Start with the current frame from the clip.</p></div></li>
+        <li><canvas role="img" aria-label="Estimated background aligned to the frame"></canvas><div><h3>Aligned background</h3><p>Align nearby frames to estimate the background behind the subject.</p></div></li>
+        <li><canvas role="img" aria-label="Bright pixels indicate detected motion"></canvas><div><h3>Motion mask</h3><p>Compare the frame with the background to find the moving region.</p></div></li>
+        <li><canvas role="img" aria-label="Moving subject isolated on black"></canvas><div><h3>Subject cutout</h3><p>Isolate the subject using the selected extraction method.</p></div></li>
+        <li><canvas role="img" aria-label="Colored afterimages isolated on black"></canvas><div><h3>Afterimages</h3><p>Color earlier cutouts and fade them over time.</p></div></li>
+        <li><canvas role="img" aria-label="Rendered frame with colored afterimages"></canvas><div><h3>Final composite</h3><p>Blend the trail behind the current subject.</p></div></li>
+    </ol>
+</div>
+<div id="flowMedia" hidden></div>
+</section>
+</main><script src="/web/inspection.js"></script><script src="/web/video-flow.js"></script><script src="/web/video.js"></script></body></html>

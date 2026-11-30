@@ -1,0 +1,3 @@
+# For RGB-only automatic depth estimation (requires model download)
+torch>=2.2
+transformers>=4.44

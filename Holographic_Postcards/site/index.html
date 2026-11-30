@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width,initial-scale=1"/>
+  <title>Holographic Postcards · Artifact-Aware 2.5D Photography</title>
+  <style>
+    :root{--bg:#0b111e;--panel:#141f30;--line:#28364d;--text:#f3f7ff;--muted:#9aabc2;--cyan:#63e4d4;--amber:#ffd292;--red:#fc8392}
+    *{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 20% -20%,#243758 0,transparent 58%),var(--bg);font-family:Inter,ui-sans-serif,system-ui,-apple-system,Segoe UI,sans-serif;color:var(--text)}
+    .wrap{width:min(1250px,calc(100% - 42px));margin:0 auto}.top{display:flex;align-items:center;justify-content:space-between;padding:30px 0;gap:20px}.brand{letter-spacing:.2px;font-size:14px;font-weight:750;display:flex;align-items:center;gap:10px}.star{display:inline-grid;place-items:center;width:36px;height:36px;border:1px solid #3e6777;border-radius:12px;color:var(--cyan);font-size:23px}.tiny{letter-spacing:.14em;text-transform:uppercase;font-size:11px;color:var(--muted)}
+    h1{font-size:clamp(38px,5vw,68px);letter-spacing:-.055em;margin:8px 0 15px;line-height:1.08;max-width:870px}.gradient{background:linear-gradient(110deg,#6ae5dd,#8cbeff 70%,#ffca95);color:transparent;background-clip:text}.lead{color:#b3c2d6;max-width:750px;line-height:1.65;font-size:17px;margin:0 0 28px}.tag{font-size:12px;border:1px solid #35515a;border-radius:100px;color:#b8f4ed;padding:7px 12px;white-space:nowrap}
+    .controlrow{display:flex;gap:15px;align-items:flex-end;flex-wrap:wrap;margin:25px 0 15px}label{display:block;font-size:12px;font-weight:650;color:#b4c5de;margin-bottom:9px}select{appearance:none;background:#19263a;color:#f3f7ff;border:1px solid #384963;border-radius:10px;padding:13px 35px 13px 13px;min-width:255px;font:inherit;font-size:14px}button{border:1px solid #37546a;background:#1b3d4d;color:#b1f3ed;padding:12px 18px;border-radius:10px;cursor:pointer;font-weight:650}button:hover{background:#205362}.controlrow button{height:46px}
+    .viewgrid{display:grid;grid-template-columns:1fr 1fr;gap:18px}.viewpanel{background:#0c1421;border:1px solid var(--line);padding:10px;border-radius:18px;overflow:hidden;box-shadow:0 12px 30px #0003}.viewhead{display:flex;align-items:center;justify-content:space-between;padding:10px 9px 13px;gap:10px}.viewhead strong{font-size:16px}.viewhead small{font-size:12px;color:var(--muted)}.accent{color:var(--cyan)}.imagewindow{overflow:hidden;aspect-ratio:700/440;position:relative;border-radius:9px;background:#1e2534;cursor:ew-resize}.imagewindow img{width:100%;height:100%;object-fit:cover;display:block;user-select:none;pointer-events:none}.corner{position:absolute;bottom:12px;left:12px;padding:6px 10px;background:#0b1424bb;backdrop-filter:blur(5px);border-radius:7px;color:#f1f5fc;font-size:11px;letter-spacing:.025em}
+    .card{background:linear-gradient(140deg,#172338,#121b2d);border:1px solid var(--line);border-radius:15px;padding:20px}.playbar{display:flex;align-items:center;gap:18px;flex-wrap:wrap;margin:16px 0}.seek{flex:1;min-width:190px}input[type=range]{width:100%;accent-color:#63e4d4;cursor:pointer}.numbox{text-align:right;min-width:94px}.numbox strong{display:block;font-size:21px;font-variant-numeric:tabular-nums}.statgrid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:18px 0}.statgrid b{font-size:22px;color:#fff;display:block;margin-top:8px;font-variant-numeric:tabular-nums}.statgrid span{font-size:11px;color:var(--muted);line-height:1.5}.bottom{display:grid;grid-template-columns:1.65fr 1fr;gap:18px;margin-bottom:24px}.chart svg{display:block;width:100%;height:226px;overflow:visible}.legend{display:flex;gap:18px;font-size:11px;color:var(--muted);flex-wrap:wrap}.legend i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px}.strip{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:13px}.strip img{width:100%;aspect-ratio:1.65;object-fit:cover;border-radius:7px;background:#1b2b40}.strip figure{margin:0}.strip figcaption{font-size:11px;color:var(--muted);margin-top:7px}h2{margin:0 0 9px;font-size:18px;letter-spacing:-.015em}p{color:var(--muted);font-size:13px;line-height:1.7}.note{font-size:12px;color:#b3c3d7}.footer{border-top:1px solid var(--line);padding:18px 0 38px;color:#768fa9;font-size:12px}.warn{color:#ffd5a1}
+    @media(max-width:800px){.viewgrid,.bottom{grid-template-columns:1fr}.statgrid{grid-template-columns:repeat(2,1fr)}.top{align-items:flex-start}.tag{display:none}.wrap{width:calc(100% - 24px)}.viewpanel{padding:6px}}
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top"><div class="brand"><span class="star">✳</span> HOLOGRAPHIC POSTCARDS</div><div class="tag">CS180 / 280A · Computer Vision Final Project</div></header>
+  <div class="tiny">Single-image novel view synthesis · Research prototype</div>
+  <h1>Move through a <span class="gradient">single photograph.</span></h1>
+  <p class="lead">Every camera movement reveals a little more depth—and a little more risk. Our artifact-aware camera planner finds the biggest convincing 3D excursion without exceeding visual-defect limits.</p>
+  <section class="controlrow">
+    <div><label for="scene">Scene</label><select id="scene"></select></div>
+    <div><label>Playback</label><button id="play">❚❚ Pause animation</button></div>
+    <div><label>View</label><button id="mode">◈ Show source image</button></div>
+  </section>
+  <div id="provenance" class="note" style="margin:0 0 12px">Dataset provenance: loading…</div>
+  <section class="viewgrid">
+    <div class="viewpanel"><div class="viewhead"><strong>Fixed camera path</strong><small>Baseline · full excursion</small></div><div class="imagewindow" id="fixedwindow"><img id="fixedimg" alt="Fixed camera movement photo"><span class="corner">BASELINE</span></div></div>
+    <div class="viewpanel"><div class="viewhead"><strong class="accent">Artifact-aware camera path</strong><small>Optimized · constrained excursion</small></div><div class="imagewindow" id="smartwindow"><img id="smartimg" alt="Artifact-aware camera movement photo"><span class="corner">OPTIMIZED</span></div></div>
+  </section>
+  <div class="card playbar"><button id="prev" aria-label="Step backwards">‹</button><div class="seek"><label for="scrub">Drag to move in time (or drag across either image)</label><input type="range" min="0" max="24" value="0" id="scrub"></div><button id="next" aria-label="Step forwards">›</button><div class="numbox"><span class="tiny">Animation frame</span><strong id="frameval">01 / 25</strong></div></div>
+  <section class="statgrid">
+    <div class="card"><span>Fixed path endpoint</span><b id="fixedpose">—</b></div>
+    <div class="card"><span>Optimized endpoint</span><b id="smartpose">—</b></div>
+    <div class="card"><span>Predicted missing pixels · fixed</span><b id="fixedholes">—</b></div>
+    <div class="card"><span>Predicted missing pixels · optimized</span><b id="smartholes">—</b></div>
+  </section>
+  <section class="bottom">
+    <div class="card chart"><h2>How far can the camera go?</h2><p>The optimizer searches along the camera axis, penalizes missing pixels and edge defects, and chooses the largest position satisfying both artifact budgets.</p><svg id="curve" viewBox="0 0 680 224" role="img" aria-label="Parallax and missing pixel measurements versus pose"></svg><div class="legend"><span><i style="background:#5fe2d6"></i>Parallax (pixels)</span><span><i style="background:#ffc48e"></i>Holes (percent)</span><span><i style="background:#f9859f"></i>Selected endpoint</span></div></div>
+    <div class="card"><h2>What goes in?</h2><p>One image, a depth/disparity estimate, and a forward-splat renderer. The optimizer selects a smooth out-and-back camera trajectory.</p><div class="strip"><figure><img id="origin" alt="Input photograph"><figcaption>Original RGB</figcaption></figure><figure><img id="depth" alt="Disparity visualization"><figcaption>Relative depth</figcaption></figure><figure><img id="target" alt="Second view or rendered reference"><figcaption>Right viewpoint</figcaption></figure></div><p id="refmetrics" class="note"></p><p class="warn">Evaluation note: a ground-truth disparity run is an <b>oracle-depth experiment</b>, not full RGB-only inference. The optimized path is not directly PSNR-compared to a reference image taken from a different pose.</p></div>
+  </section>
+  <div class="footer">Method: z-buffered forward splatting + inpainting + constrained camera-pose selection. The gallery loads rendered viewpoints; no external JavaScript frameworks or network services are required.</div>
+</div>
+<script src="app.js"></script>
+</body></html>
