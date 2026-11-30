@@ -43,12 +43,68 @@
         <output id="flowTime" for="flowSlider"></output>
     </div>
     <ol class="flow-stages" role="list">
-        <li><canvas role="img" aria-label="Input frame from the rendered timeline"></canvas><div><h3>Source frame</h3><p>Start with the current frame from the clip.</p></div></li>
-        <li><canvas role="img" aria-label="Estimated background aligned to the frame"></canvas><div><h3>Aligned background</h3><p>Align nearby frames to estimate the background behind the subject.</p></div></li>
-        <li><canvas role="img" aria-label="Bright pixels indicate detected motion"></canvas><div><h3>Motion mask</h3><p>Compare the frame with the background to find the moving region.</p></div></li>
-        <li><canvas role="img" aria-label="Moving subject isolated on black"></canvas><div><h3>Subject cutout</h3><p>Isolate the subject using the selected extraction method.</p></div></li>
-        <li><canvas role="img" aria-label="Colored afterimages isolated on black"></canvas><div><h3>Afterimages</h3><p>Color earlier cutouts and fade them over time.</p></div></li>
-        <li><canvas role="img" aria-label="Rendered frame with colored afterimages"></canvas><div><h3>Final composite</h3><p>Blend the trail behind the current subject.</p></div></li>
+        <li>
+            <canvas role="img" aria-label="Input frame from the rendered timeline"></canvas>
+            <div>
+                <h3>Source frame</h3><p>Start with the current frame from the clip.</p>
+                <details class="flow-method">
+                    <summary id="flowSourceMethod">OpenCV decoding</summary>
+                    <p id="flowSourceDetails"></p>
+                </details>
+            </div>
+        </li>
+        <li>
+            <canvas role="img" aria-label="Estimated background aligned to the frame"></canvas>
+            <div>
+                <h3>Aligned background</h3><p>Align nearby frames to estimate the background behind the subject.</p>
+                <details class="flow-method">
+                    <summary>Lucas–Kanade and a median</summary>
+                    <p>OpenCV tracks corners between frames with Lucas–Kanade optical flow. RANSAC rejects mismatches while fitting camera motion. Once the frames are aligned, a pixel-wise median estimates the background behind the moving subject.</p>
+                </details>
+            </div>
+        </li>
+        <li>
+            <canvas role="img" aria-label="Bright pixels indicate detected motion"></canvas>
+            <div>
+                <h3>Motion mask</h3><p>Compare the frame with the background to find the moving region.</p>
+                <details class="flow-method">
+                    <summary>Background subtraction</summary>
+                    <p>Strong pixel differences seed the mask. The renderer keeps weaker changes connected to them to recover details like limbs, and checks color and brightness to suppress likely shadows.</p>
+                </details>
+            </div>
+        </li>
+        <li>
+            <canvas role="img" aria-label="Moving subject isolated on black"></canvas>
+            <div>
+                <h3>Subject cutout</h3><p>Isolate the subject using the selected extraction method.</p>
+                <details class="flow-method">
+                    <summary id="flowCutoutMethod">Subject extraction</summary>
+                    <p id="flowCutoutDetails"></p>
+                    <p id="flowSamSource" hidden><a href="https://github.com/facebookresearch/sam2#video-prediction">Meta’s SAM 2 documentation</a></p>
+                    <p><strong>On this frame</strong> <span id="flowCutoutFrame"></span></p>
+                </details>
+            </div>
+        </li>
+        <li>
+            <canvas role="img" aria-label="Colored afterimages isolated on black"></canvas>
+            <div>
+                <h3>Afterimages</h3><p>Color earlier cutouts and fade them over time.</p>
+                <details class="flow-method">
+                    <summary>Pose sampling and optical flow</summary>
+                    <p>The renderer saves a pose when the subject moves far enough or its outline changes enough. Each pose keeps its own green-to-blue tint. Optical flow estimates how pixels move between frames and helps fill gaps between saved poses with a softer trail.</p>
+                </details>
+            </div>
+        </li>
+        <li>
+            <canvas role="img" aria-label="Rendered frame with colored afterimages"></canvas>
+            <div>
+                <h3>Final composite</h3><p>Blend the trail behind the current subject.</p>
+                <details class="flow-method">
+                    <summary>Alpha blending and export</summary>
+                    <p>Alpha blending uses a mask to control how much of each layer shows through. The renderer blends the fading poses into the frame, then uses the current subject mask and evidence from nearby frames to restore the subject in front. FFmpeg encodes the result as an MP4.</p>
+                </details>
+            </div>
+        </li>
     </ol>
 </div>
 <div id="flowMedia" hidden></div>

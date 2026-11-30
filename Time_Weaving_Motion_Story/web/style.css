@@ -58,6 +58,18 @@
 }
 .flow-stages h3 { margin: 10px 0 5px; font-size: 14px; }
 .flow-stages p { margin: 0; color: #b7c8c4; font-size: 13px; line-height: 1.45; }
+.flow-method {
+    margin-top: 10px;
+    padding-top: 8px;
+    border-top: 1px solid var(--stroke);
+    font-size: 13px;
+    line-height: 1.4;
+}
+.flow-method summary { color: var(--accent2); cursor: pointer; }
+.flow-method summary:focus-visible { outline: 2px solid var(--accent2); outline-offset: 2px; }
+.flow-method p { margin-top: 6px; }
+.flow-method a { color: var(--accent2); }
+.flow-stages:has(.flow-method[open]) { align-items: start; }
 @media (max-width: 1099px) {
     .flow-stages { grid-template-columns: minmax(0, 1fr); }
     .flow-stages li {
