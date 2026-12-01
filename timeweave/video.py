@@ -1,0 +1,385 @@
+"""Render delayed foreground cutouts over a moving source clip."""
+from .continuity import FramePair, PendingFrame
+from .inspection import StageRecorder
+from .echo import EchoTrail
+from .matting import MatteMemory, refine_cutout
+from .person import PersonMatte, connected_live_alpha
+from .sam import SAM_RESOLUTIONS, SamTracker
+from pathlib import Path
+import math
+import subprocess
+from tempfile import TemporaryDirectory
+
+import cv2
+import imageio_ffmpeg
+import numpy as np
+
+from .core import load_frames
+from .activation import retime
+from .motion import CameraPath, camera_step, scene_discontinuity, subject_mask
+
+
+GREEN_HUE = 120
+BLUE_HUE = 240
+MAX_SECONDS = 25
+
+
+def trail_color(gray, progress):
+    hue = GREEN_HUE + (BLUE_HUE - GREEN_HUE) * progress
+    hsv = np.array([[[hue, 220 / 255, 1]]], dtype=np.float32)
+    tint = cv2.cvtColor(hsv, cv2.COLOR_HSV2BGR)[0, 0]
+    brightness = cv2.addWeighted(gray, 0.83, gray, 0, 57)
+    return brightness[:, :, None] * tint
+
+
+def paint_ghost(result, warped_gray, mask, progress, strength):
+    x, y, w, h = cv2.boundingRect(mask)
+    if w == 0 or strength <= 0:
+        return
+    region = np.s_[y:y+h, x:x+w]
+    patch = result[region]
+    alpha = mask[region].astype(np.float32) / 255
+    color = trail_color(warped_gray[region], progress)
+    patch += (alpha * strength)[:,:,None] * (color - patch)
+
+
+def decoded_frames(cap, fps, limit, size):
+    source_fps = cap.get(cv2.CAP_PROP_FPS)
+    if not math.isfinite(source_fps) or source_fps < 1 or source_fps > 240:
+        source_fps = 24
+    frame_number = sampled = 0
+    while frame_number / source_fps < limit:
+        ok, frame = cap.read()
+        if not ok:
+            break
+        t = frame_number / source_fps
+        frame_number += 1
+        if t + 1e-8 >= sampled / fps:
+            yield t, cv2.resize(frame, size, interpolation=cv2.INTER_AREA)
+            sampled += 1
+
+
+def video_duration(source, info):
+    fps = info["fps"]
+    count = info["original_frame_count"]
+    if count <= 0:
+        cap = cv2.VideoCapture(str(source))
+        try:
+            count = 0
+            while count / fps < MAX_SECONDS and cap.grab():
+                count += 1
+        finally:
+            cap.release()
+    return min(count / fps, MAX_SECONDS)
+
+
+def sam_seed(path, times, threshold, person, time, frame):
+    index = int(np.abs(times - time).argmin())
+    step = camera_step(path.frames[index], frame)
+    if step is None:
+        return None
+    reference, coverage = path.background(index)
+    size = (frame.shape[1], frame.shape[0])
+    background = cv2.warpAffine(reference, step[:2], size)
+    valid = cv2.warpAffine(coverage, step[:2], size, flags=cv2.INTER_NEAREST)
+    mask, center = subject_mask(frame, background, valid, threshold)
+    if center is None:
+        return None
+    if person is None:
+        return mask
+    verified, confirmed = person.refine(frame, mask, background)
+    return verified if confirmed and verified.any() else None
+
+
+def _render_frames(source, path, times, fps, count, threshold, silent_file, window, limit, last_color_frame, stages, people_only, sam):
+    height, width = path.frames[0].shape[:2]
+    # H.264 with 4:2:0 chroma requires even dimensions. Pad inside FFmpeg.
+    padding = "pad=ceil(iw/2)*2:ceil(ih/2)*2"
+    writer = imageio_ffmpeg.write_frames(
+        str(silent_file), (width, height), fps=fps, pix_fmt_in="bgr24",
+        codec="libx264", macro_block_size=1,
+        output_params=["-vf", padding, "-preset", "veryfast"],
+    )
+    trail = EchoTrail(count)
+    matte = PersonMatte() if sam is None or people_only else None
+    memory = MatteMemory()
+    if people_only and matte.model is None:
+        raise ValueError("Person-only trails need MediaPipe from requirements.txt installed in the Python environment running the app.")
+    refined = sam_frames = peak_echoes = 0
+    person_shots = set()
+    if sam is None and matte.model is not None and not people_only:
+        # Look ahead so partial entrants and cars do not seed the trail before
+        # the first confident person detection in a shot.
+        for i in np.unique(np.linspace(0,len(path.frames)-1,min(9,len(path.frames))).astype(int)):
+            if path.shots[i] in person_shots:
+                continue
+            bg, coverage = path.background(i)
+            seed, _ = subject_mask(path.frames[i], bg, coverage, threshold)
+            _, confirmed = matte.refine(path.frames[i], seed)
+            if confirmed:
+                person_shots.add(path.shots[i])
+    person_locked = False
+    anchor = shot = -1
+    center_world = None
+    pending = None
+    previous_capture_pose = None
+    previous_frame = None
+    previous_pose = basis = np.eye(3)
+    reanchor = False
+    missed = 0
+    stored_poses = {}
+    first_color_frame = 0
+    cap = cv2.VideoCapture(str(source))
+    frames = decoded_frames(cap, fps, limit, (width, height))
+    if sam is None:
+        tracked = ((t, frame, None) for t, frame in frames)
+    else:
+        def seed_at(time, frame):
+            return sam_seed(path, times, threshold, matte, time, frame)
+        tracked = sam.track(frames, seed_at)
+    written = detected = 0
+    try:
+        writer.send(None)
+        stages.writer.send(None)
+        for t, frame, sam_mask in tracked:
+            index = int(np.abs(times - t).argmin())
+            if index != anchor:
+                anchor = index
+                reference, coverage = path.background(anchor)
+            new_segment = path.shots[anchor] != shot
+            anchor_subject = None
+            if memory.alpha is not None and not (new_segment or reanchor):
+                to_anchor = path.poses[anchor] @ basis @ np.linalg.inv(previous_pose)
+                anchor_subject = cv2.warpAffine(memory.alpha, to_anchor[:2], (width, height))
+            step = camera_step(path.frames[anchor], frame, anchor_subject)
+            bridge = None
+            if previous_frame is not None and (new_segment or step is None or reanchor):
+                bridge = camera_step(previous_frame, frame, memory.alpha)
+            cut = (previous_frame is not None and bridge is None
+                   and (new_segment or step is None or reanchor)
+                   and scene_discontinuity(previous_frame, frame))
+            if cut or previous_frame is None:
+                trail.clear()
+                memory.reset()
+                center_world = None
+                previous_pose = basis = np.eye(3)
+                reanchor = False
+                person_locked = people_only or path.shots[anchor] in person_shots
+            shot = path.shots[anchor]
+            pose = previous_pose if bridge is None else bridge @ previous_pose
+            if step is None:
+                reanchor = True
+            else:
+                local_pose = step @ path.poses[anchor]
+                if new_segment or reanchor or cut:
+                    basis = np.linalg.solve(local_pose, pose)
+                pose = local_pose @ basis
+                reanchor = False
+            previous_pose, previous_frame = pose, frame
+            result = frame.astype(np.float32)
+            power = 1.0
+            if window is not None:
+                start, end = window
+                ramp = min(0.22, (end-start)/4)
+                power = float(np.clip(min(t-start, end-t)/ramp, 0, 1))
+                power = power**2 * (3-2*power)
+                gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)[:,:,None]
+                grade = (0.5*result + 0.5*gray) * np.array([0.96,0.82,0.74], np.float32)
+                result += power * (grade - result)
+            empty = np.zeros((height, width), np.uint8)
+            aligned_bg = np.zeros_like(frame)
+            motion_mask = empty
+            ghost_view = np.zeros_like(frame, dtype=np.float32)
+            visible = []
+            extraction = "Camera alignment unavailable"
+            saved = False
+            size = (width, height)
+            alpha = empty
+            raw = None
+            used_person = False
+            prior = memory.predict(frame)
+            if step is None:
+                if prior is not None:
+                    alpha = np.uint8(prior * 0.7)
+                memory.update(alpha, False)
+                extraction = "Alignment uncertain · retaining earlier poses"
+            else:
+                bg = cv2.warpAffine(reference, step[:2], size)
+                valid = cv2.warpAffine(coverage, step[:2], size, flags=cv2.INTER_NEAREST)
+                predicted = None if center_world is None else (pose @ center_world)[:2]
+                mask, center = subject_mask(frame, bg, valid, threshold, predicted)
+                aligned_bg = cv2.bitwise_and(bg, bg, mask=valid)
+                motion_mask = mask
+                if center is None:
+                    missed += 1
+                    if missed >= max(2, round(fps * 0.35)):
+                        center_world = None
+                else:
+                    detected += 1
+                    missed = 0
+                    center_world = np.linalg.solve(pose, [*center, 1])
+                if sam is not None:
+                    if sam_mask is not None:
+                        raw = alpha = sam_mask
+                        sam_frames += 1
+                    memory.update(alpha, sam_mask is not None)
+                    extraction = "SAM 2.1 Tiny tracked subject" if sam_mask is not None else "SAM 2.1 Tiny · subject unavailable"
+                else:
+                    mask, used_person = matte.refine(frame, mask, bg, prior)
+            if step is not None and sam is None:
+                propagated = False
+                if not used_person and person_locked:
+                    mask = empty
+                    if prior is not None and memory.gap<2:
+                        delta = cv2.absdiff(frame,bg).max(axis=2)
+                        supported = (prior>100) & (delta>12) & (valid>0)
+                        if supported.sum() > max(18,np.count_nonzero(prior>100)*0.45):
+                            mask = np.where((delta>8)&(valid>0),prior,0).astype(np.uint8)
+                            propagated = True
+                        else:
+                            # A short-lived flow estimate protects the live
+                            # runner during a miss, then releases occlusion.
+                            mask = np.uint8(prior * 0.7)
+                            propagated = True
+                elif not used_person and center is not None:
+                    core = cv2.erode(mask, np.ones((3,3), np.uint8))
+                    confidence = np.maximum(core, np.uint8(mask * 0.54))
+                    mask = refine_cutout(frame,bg,confidence,mask)
+                memory.update(mask if (person_locked or used_person) else empty,used_person)
+                if used_person and not person_locked:
+                    trail.clear()
+                    person_locked = True
+                refined += int(used_person)
+                alpha = mask
+                if used_person:
+                    extraction = "Person model + graph-cut refinement"
+                    raw = matte.raw
+                elif propagated:
+                    extraction = "Flow-propagated matte · no new pose"
+                elif center is None:
+                    extraction = "No moving subject detected"
+                elif person_locked:
+                    extraction = "Pose unconfirmed · cutout withheld"
+                else:
+                    extraction = "Motion mask fallback"
+            confirmed = step is not None and (sam_mask is not None or used_person or not person_locked) and alpha.any()
+            capture = alpha if confirmed else empty
+            live_alpha = alpha
+            if used_person and raw is not None:
+                evidence = motion_mask if prior is None else np.maximum(motion_mask, prior)
+                live_alpha = connected_live_alpha(alpha, raw, evidence)
+            pair = None
+            past = None
+            if pending is not None:
+                if not cut and (pending.capture.any() or confirmed):
+                    pair = FramePair(pending.frame, frame)
+                    past = pair.transport(pending.alpha) if pending.capture.any() else None
+                future = pair.transport(live_alpha, from_next=True) if pair and confirmed else None
+                pending.write(writer, stages, future)
+            serial_before = trail.serial
+            owner = trail.history[-1] if trail.history else None
+            if confirmed:
+                trail.advance(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), capture, pose, t)
+                saved = trail.serial != serial_before
+                if saved:
+                    if not stored_poses:
+                        first_color_frame = written
+                    progress = min(1.0, (written - first_color_frame) / max(1, last_color_frame - first_color_frame))
+                    stored_poses[serial_before] = (written, progress)
+                if owner and pair and previous_capture_pose is not None and t-owner.time <= 0.25:
+                    sweep = pair.swept_mask(pending.capture,capture,
+                                             pose @ np.linalg.inv(previous_capture_pose))
+                    # Even when display sampling skips this timestamp, preserve
+                    # its actual silhouette as a lower-opacity intermediate.
+                    if not saved:
+                        sweep = np.maximum(sweep,capture)
+                    if sweep.any():
+                        to_owner = np.linalg.inv(pose @ owner.inverse_pose)
+                        patch = cv2.warpAffine(sweep,to_owner[:2],size)
+                        owner.fill = patch if owner.fill is None else np.maximum(owner.fill,patch)
+            previous_capture_pose = pose if confirmed else None
+            if power:
+                visible = trail.visible(alpha, pose, t)
+                peak_echoes = max(peak_echoes, len(visible))
+            if visible:
+                for echo, warp, _, strength in reversed(visible):
+                    if echo.fill is None:
+                        continue
+                    _, progress = stored_poses[echo.serial]
+                    fill = cv2.warpAffine(echo.fill,warp,size)
+                    gray = np.full_like(fill,115)
+                    for layer in (ghost_view,result):
+                        paint_ghost(layer, gray, fill, progress, 0.40 * power * strength)
+                for echo, warp, exposed, strength in reversed(visible):
+                    _, progress = stored_poses[echo.serial]
+                    gray = cv2.warpAffine(echo.frame, warp, size)
+                    paint_ghost(ghost_view, gray, exposed, progress, power * strength)
+                    paint_ghost(result, gray, exposed, progress, power * strength)
+            pending = PendingFrame(frame,aligned_bg,motion_mask,capture,live_alpha,past,ghost_view,result,
+                                   {"mask": extraction, "saved": saved,
+                                    "echoes": [stored_poses[e.serial][0] for e,*_ in visible]}, raw)
+            written += 1
+        if pending is not None:
+            pending.write(writer, stages, None)
+    finally:
+        tracked.close()
+        stages.writer.close()
+        if matte is not None:
+            matte.close()
+        cap.release()
+        writer.close()
+    if sam is not None and sam_frames < 2:
+        subject = "a clearly visible moving person" if people_only else "one clearly visible moving object"
+        raise ValueError(f"SAM could not extract the subject. Try a clip with {subject}.")
+    if sam is None and people_only and not refined:
+        raise ValueError("No person was confirmed in this clip. Use footage with a clearly visible person or select Moving object.")
+    if written < 2 or (sam is None and detected < 2):
+        raise ValueError("Too few moving-subject frames. Try one clearly visible moving subject and a slower camera pan.")
+    return written, detected, refined, peak_echoes, matte is not None and matte.model is not None, sam_frames
+
+
+def process_trail_video(source, output, count=8, threshold=25, activate=False, people_only=False, extraction_model="default"):
+    sam_resolution = SAM_RESOLUTIONS.get(extraction_model)
+    if extraction_model != "default" and sam_resolution is None:
+        raise ValueError("Unknown subject extraction model.")
+    sam = SamTracker(sam_resolution) if sam_resolution is not None else None
+    frames, times, info = load_frames(source, max_frames=60, max_seconds=MAX_SECONDS)
+    fps = min(info["fps"], 30)
+    duration = video_duration(source, info)
+    output = Path(output)
+    output.mkdir(exist_ok=True, parents=True)
+    with TemporaryDirectory(dir=output) as tmp:
+        window = None
+        limit = MAX_SECONDS
+        if activate:
+            retimed = Path(tmp) / "retimed.mp4"
+            window = retime(source, retimed, fps, duration)
+            source = retimed
+            limit = MAX_SECONDS * 2
+            frames, times, _ = load_frames(source, max_frames=60, max_seconds=limit)
+        path = CameraPath(frames)
+        silent = Path(tmp) / "silent.mp4"
+        height, width = frames[0].shape[:2]
+        stages = StageRecorder(Path(tmp)/"stages.mp4", width, height, fps)
+        end_frame = round(window[1] * fps) if window else math.ceil(duration * fps - 1e-8)
+        # The last displayed frame can show a pose captured on the preceding frame.
+        last_color_frame = end_frame - 2
+        written, detected, refined, peak_echoes, matte_available, sam_frames = _render_frames(
+            source, path, np.asarray(times), fps, count, threshold, silent, window, limit, last_color_frame,
+            stages, people_only, sam,
+        )
+        finished = Path(tmp) / "finished.mp4"
+        subprocess.run([
+            imageio_ffmpeg.get_ffmpeg_exe(), "-loglevel", "error", "-y",
+            "-i", str(silent), "-i", str(source), "-map", "0:v:0", "-map", "1:a:0?",
+            "-c:v", "copy", "-c:a", "aac", "-t", str(written / fps),
+            "-movflags", "+faststart", str(finished),
+        ], check=True, capture_output=True)
+        finished.replace(output / "trail.mp4")
+        (Path(tmp)/"stages.mp4").replace(output/"stages.mp4")
+    return {"video": "trail.mp4", "frames": written, "inspection": {"video": "stages.mp4",
+            "tile_size": [stages.tile_w, stages.tile_h], "frames": stages.details}, "fps": fps,
+            "duration": written / fps, "detected_frames": detected, "person_matte_frames": refined,
+            "person_model_loaded": matte_available, "peak_visible_afterimages": peak_echoes,
+            "afterimages": count, "activation_window": window, "extraction_model": extraction_model,
+            "sam_matte_frames": sam_frames, "sam_resolution": sam_resolution}

@@ -1,199 +1,119 @@
-# TIME WEAVING — Motion Story (Mode A)
+# Time Weaving | Motion Story
 
-**A working local-first interactive website for composing a single photograph from multiple moments in a video.**
+Time Weaving is a local computer vision project for turning a short video of one moving subject into a motion trail video or a single photograph. The **Motion Trail Video** studio produces an MP4 with fading afterimages and an interactive breakdown of the rendering process. The **Photo Studio** produces a PNG that combines selected moments and lets you compare them with evenly spaced poses.
 
-This is an implementation of Mode A: one dominant moving subject, reconstructed static background, selectable narrative poses, and a downloadable *chronophotographic* composition. It compares a fixed-interval baseline with an optimized selection method. The website allows users to click a displayed subject to jump to the original timestamp, switch selection methods, change the number of moments, and choose among Clean, Balanced, and Dynamic composition styles.
+## Quick start
 
-**No special camera, projector, cloud, paid API, or GPU is needed.** A CPU laptop works. A GPU is not used. The included original 6-second synthetic video makes the demo usable offline. Your own videos can be processed locally.
+Use Python 3.10–3.12, Git, and a platform with a compatible MediaPipe wheel. Run the setup from the repository root. [`requirements.txt`](requirements.txt) installs the app, MediaPipe Pose, and SAM 2.1 Tiny into one environment.
 
-## 1. Quick start
+On macOS or Linux:
 
-Install **Python 3.10 or newer**. Open a terminal in this project folder.
-
-```bash
+```sh
 python -m venv .venv
-# Windows PowerShell:
-.venv\Scripts\Activate.ps1
-# macOS / Linux:
 source .venv/bin/activate
-
-pip install -r requirements.txt
+SAM2_BUILD_CUDA=0 python -m pip install -r requirements.txt
 python run.py
 ```
 
-Open **http://127.0.0.1:8000** in your browser. Do not open `web/index.html` directly: the website needs the Python API running.
+In Windows PowerShell:
 
-If port 8000 is occupied, use:
-
-```bash
-uvicorn server:app --host 127.0.0.1 --port 8001
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+$env:SAM2_BUILD_CUDA = '0'
+python -m pip install -r requirements.txt
+python run.py
 ```
 
-Then open http://127.0.0.1:8001.
+`SAM2_BUILD_CUDA=0` skips compiling SAM’s optional CUDA extension. SAM uses CUDA when available and CPU otherwise.
 
-## 2. Using the website
+Open [Motion Trail Video](http://127.0.0.1:8000/), select **Use sample runner**, then **Generate trail video**. The sample switches the subject setting to **Moving object**. Choose **Photo studio** in the header to open the still-image workflow.
 
-1. Click **Try the sample motion**, or drag an MP4, MOV, WebM, AVI, MKV, or M4V video into the upload area.
-2. Set **Number of moments** (2–10) and **Composition style**.
-3. Click **Generate Motion Story**.
-4. Compare **Optimized** and **Fixed Interval**.
-5. Click a subject or a timeline thumbnail to jump to the original video timestamp.
-6. Download the output PNG. The **Show Comparison** button displays the methods side by side.
-7. **Clear** deletes the processed job directory on the local server.
+If port 8000 is occupied, run `python -m uvicorn server:app --host 127.0.0.1 --port 8001` and open [the app on port 8001](http://127.0.0.1:8001/).
 
-### What videos work best?
+### Extraction options
 
-- **Fixed camera** (put your phone on a table / use a webcam or a static downloaded clip).
-- **One clearly separated moving subject** (person walking, cyclist crossing, animal running).
-- **5–15 seconds**, ideally landscape; avoid sharp camera pans, zooms and busy moving backgrounds.
-- MP4 (H.264) is the most portable format. Very large or codec-specific files may fail in OpenCV.
-- Source upload limit: **120 MB**. Processing is capped at 25 seconds, at most 120 sample frames, and 640-pixel width.
-- Most effective if the person changes position rather than running in place throughout.
+| Extraction option | How it works |
+| --- | --- |
+| **Standard** with **Moving object** | Background subtraction finds the dominant moving region. GrabCut refines its boundary when there is enough evidence. MediaPipe can refine the cutout if it detects a person. |
+| **Standard** with **Person only** | MediaPipe Pose supplies body landmarks and a person mask. GrabCut and guided filtering refine the cutout. **Person only** is the default for uploads. |
+| **SAM 2.1 Tiny (Fast)** or **Full resolution** | The motion mask supplies a bounding-box prompt, and SAM tracks the subject across frames. Fast uses 512 × 512 internally. Full resolution uses 1024 × 1024. Both use the same output size and frame rate. **Person only** uses MediaPipe to confirm the subject before SAM tracks it. |
 
-The automatic extraction is **not a neural person-segmentation model**. It is a temporal-median background subtraction pipeline and can fail when the camera moves, shadows are strong, or foreground and background look alike. Advanced controls let you adjust the pixel-change threshold. For the official DAVIS experiment, use supplied dataset object masks to avoid confounding pose selection with segmentation mistakes.
+Download Meta’s checkpoint to use either SAM preset:
 
-## 3. How it works
-
-**Pipeline:** Decode video → estimate static background → extract dominant moving foreground mask → construct candidate pose/timestamp list → select K moments → composite cutouts → write per-pixel click-ID map → render interactive website.
-
-- **Background** = per-pixel median across sampled frames.
-- **Foreground** = RGB channel change from background, Gaussian smooth, threshold, morphology, dominant connected component, hole-fill.
-- **Moment quality** combines sharpness, area stability and edge clipping.
-- **Selection methods:**
-  - `uniform`: K equally spaced candidates from the valid tracked moments.
-  - `optimized`: deterministic greedy selection plus 3 rounds of local swaps, balancing subject overlap, position diversity, selected time span, minimum temporal gap, and pose quality.
-- **Compositing:** sorted-by-time cutouts layered over the reconstructed background with feathered mask boundaries.
-- **Interaction:** an auxiliary PNG stores the layer ID at each foreground pixel; the browser decodes that ID on click and seeks the source video to the recorded timestamp.
-
-### Optimization objective
-
-The implemented heuristic maximizes
-
-```
-quality_weight * mean_subject_quality
-+ diversity_weight * mean_bounded_center_distance
-+ span_weight * selected_time_span_fraction
-+ temporal_weight * minimum_time_gap_ratio
-- overlap_weight * mean_pairwise_foreground_IoU
+```sh
+python -c "from pathlib import Path; Path('models').mkdir(exist_ok=True)"
+curl -fL https://huggingface.co/facebook/sam2.1-hiera-tiny/resolve/main/sam2.1_hiera_tiny.pt -o models/sam2.1_hiera_tiny.pt
 ```
 
-Clean weighs overlap heavily; Dynamic emphasizes spatial diversity; Balanced sits between. This score is **a heuristic and is not a universally validated perceptual metric**. It can favor a poor visual composition for certain clips. It is a real implemented optimization, not an AI-generated image.
+Use `curl.exe` for the download in PowerShell. CPU renders can take several minutes. Set `TIMEWEAVE_SAM_CHECKPOINT` if the checkpoint is stored elsewhere.
 
-### Why the comparison is meaningful
+## Motion Trail Video
 
-The methods use identical input frames, foreground masks, compositing logic and count K. They differ **only in which timestamps they select**. This is a controlled ablation of selection policy, not a comparison of completely different software stacks.
+1. Upload a clip or use the bundled runner. Choose **Trail subject**, **Extraction model**, and an **Afterimage count** from 2 to 16.
+2. Leave **Half-speed activation and cool background** enabled to slow the middle portion of the clip to half speed and fade in a cool background grade. Turn it off for a trail at normal speed.
+3. Select **Generate trail video**. Play the preview or choose **Download MP4**.
 
-## 4. Demo and tests
+The renderer estimates camera motion using Lucas–Kanade feature tracking and a RANSAC similarity transform. A pixel-wise median of aligned frames estimates the background. Strong and weak motion thresholds locate the subject, while a brightness and color comparison suppresses likely shadows. The selected extraction method refines the cutout.
 
-A bundled, synthetic video (`assets/demo_runner.mp4`) was programmatically generated by `generate_demo.py`. Its deliberately nonuniform subject trajectory produces repeated positions under fixed-interval sampling. It is an illustrative test, **not a benchmark on real footage**.
+The renderer saves a pose when the subject changes position or silhouette enough. Each historical pose keeps its assigned color as it fades, with earlier captures green and later ones moving through teal toward blue. Optical flow helps fill short gaps between poses. Alpha blending overlays the trail, and the live subject mask restores the subject in front. The result reports both the requested afterimage count and the peak actually displayed.
 
-Run the demonstration from command line:
+### Inspect the render
 
-```bash
+- **How your motion trail was made** shows six synchronized stages from the rendered upload. Scrub the shared timeline to compare the source frame, aligned background, motion mask, subject cutout, afterimages, and final composite. Expand a method note to see how that stage works. The cutout note describes the extraction method used and the status of the displayed frame.
+- **Inspect this frame** opens the detailed nine-stage inspector at the current preview time. It includes the person probability or SAM mask, live protection mask, and protection overlay. Zoom in or select an afterimage timestamp to inspect the pose that produced it. Both views use the output timeline, including half-speed sections.
+
+## Photo Studio
+
+Open **Photo studio** from the video page or go to [Photo Studio](http://127.0.0.1:8000/web/index.html). Upload a clip or choose **Try the sample motion**, select 2–10 moments and a composition style, then generate the image. Toggle between **Optimized** and **Fixed Interval**, use **Show Comparison** to view them side by side, and click a subject or timeline thumbnail to jump to the source timestamp. Download the PNG with **Download Postcard**.
+
+Photo Studio is the original Mode A implementation. It estimates a static background with a temporal median and extracts the dominant foreground with thresholding, morphology, and connected components. The two selection methods share the same frames, masks, and compositor. The optimized selector uses a greedy pass and three rounds of local swaps to balance pose quality, spatial diversity, time coverage, minimum time gap, and pairwise silhouette overlap. **Clean** weighs overlap more heavily, **Dynamic** favors spatial diversity, and **Balanced** trades between them. The photo pipeline layers the selected cutouts over the background and writes a pixel-ID map to support clicks on the finished image. [Selection objective](docs/REPORT_DRAFT.md#2-method)
+
+## Inputs and local files
+
+- Both studios work best with one clearly separated moving subject and a short clip, ideally 5–15 seconds. Use a fixed camera for Photo Studio. Motion Trail Video can handle gentle pans when enough background stays visible. Strong parallax, low light, busy backgrounds, and multiple crossing subjects can degrade extraction.
+- The upload limit is 120 MB. The app accepts MP4, MOV, AVI, MKV, WEBM, and M4V. H.264 MP4 is a good starting point when a codec gives trouble. Processing uses up to 25 seconds of source footage and a maximum working width of 640 pixels. Video output runs at up to 30 fps and includes AAC audio when present.
+- Uploads and outputs stay under `outputs/<job_id>/` on the computer running the app. **Clear** in Photo Studio deletes its current job. The video page removes the previous job after a successful rerender. A downloaded copy is stored wherever the browser saves it.
+
+## CLI, tests, and evaluation
+
+Run these commands from the repository root in the activated environment. The first produces still-image output from the bundled six-second synthetic runner. The benchmark produces `outputs/demo_benchmark.csv` with overlap, pose spread, and coverage metrics across the three styles and several moment counts.
+
+```sh
 python -m timeweave assets/demo_runner.mp4 --output outputs/my_result --moments 5 --style balanced
-```
-
-Run automated tests (pytest is a development dependency):
-
-```bash
-pip install pytest httpx
+python scripts/benchmark_demo.py
+python -m pip install pytest httpx
 python -m pytest tests -q
 ```
 
-Run the multi-style demo benchmark:
+The synthetic runner has deliberately uneven movement. Its measurements illustrate how timestamp selection affects the composition. Viewer preferences and performance on real footage require separate evaluation. [Sample generator](generate_demo.py)
 
-```bash
-python scripts/benchmark_demo.py
+### DAVIS 2017
+
+Download the **TrainVal Images and Annotations at 480p** and extract the dataset so it contains matching `JPEGImages/480p/<sequence>/` and `Annotations/480p/<sequence>/` directories. Replace `sequence_name` with the sequence to evaluate. [DAVIS 2017 dataset and tools](https://davischallenge.org/davis2017/code.html)
+
+```sh
+python scripts/evaluate_davis.py --davis-root /path/to/DAVIS --sequence sequence_name --object-id 1 --moments 5 --style balanced --output outputs/davis_trial
 ```
 
-Produces `outputs/demo_benchmark.csv` with subject overlap, center spread, time coverage, and pixel coverage for styles Clean/Balanced/Dynamic at K=3,5,7. **Low overlap alone is not equivalent to better aesthetics.** Compare images and gather human preference ratings as well.
+The adapter selects one annotated object by palette ID. It uses the supplied masks for the composition comparison and separately measures IoU between the automatic photo masks and the annotations. It writes the two composites and `davis_mask_evaluation.json`. The included [report draft](docs/REPORT_DRAFT.md) records synthetic results and leaves real-data evaluation open.
 
-## 5. DAVIS 2017 evaluation (external dataset, not bundled)
+## Project files
 
-Official dataset/downloads: https://davischallenge.org/davis2017/code.html
+| Path | Contents |
+| --- | --- |
+| [`run.py`](run.py) and [`server.py`](server.py) | Local server and upload, render, and result endpoints |
+| [`timeweave/`](timeweave/) | Video tracking, compositing, inspection, and photo selection |
+| [`web/`](web/) | Both studios, frame inspector, and generation flow |
+| [`assets/`](assets/) | Synthetic runner, panning input, and earlier rendered examples |
+| [`scripts/`](scripts/) and [`tests/`](tests/) | Benchmarks, DAVIS adapter, and automated tests |
+| [`docs/`](docs/) | Course proposal, report draft, and presentation outline |
 
-Download DAVIS 2017 **TrainVal Images and Annotations at 480p**. Unzip to a directory with this structure:
+For API clients, `POST /api/process` accepts an upload and `POST /api/demo` renders the bundled runner. Use `output_mode=photo`, `video`, or `activation`. Video clients can set `extraction_model=default`, `sam_fast`, or `sam`, and `people_only=true` to require person confirmation. The API defaults to `photo` and `people_only=false`. With the server running, [FastAPI’s interactive documentation](http://127.0.0.1:8000/docs) lists the request fields and endpoints.
 
-```
-DAVIS/
-  JPEGImages/480p/<sequence_name>/00000.jpg ...
-  Annotations/480p/<sequence_name>/00000.png ...
-```
+## References and course material
 
-Run the same selection algorithms using official ground-truth masks for one object:
-
-```bash
-python scripts/evaluate_davis.py \
-    --davis-root /path/to/DAVIS \
-    --sequence <sequence_name> \
-    --object-id 1 --moments 5 --style balanced \
-    --output outputs/davis_trial
-```
-
-On Windows PowerShell put this on one line or use backticks (`) instead of backslashes.
-
-The adapter treats palette indices as object IDs; 0 is background. The output includes `optimized.png`, `uniform.png`, masks, timestamps, and `davis_mask_evaluation.json`. The IoU result compares **automatic median-background extraction to official DAVIS segmentation masks**; the *composition* evaluation uses those official masks. The adapter expects one foreground object ID and does not perform robust multi-object tracking. For any DAVIS sequence, verify the selected object appears often enough and the camera is sufficiently steady for the temporal-median background.
-
-**As of project packaging, no official DAVIS benchmark has been run and none is claimed in the sample report.** Download rights and dataset license remain with the original provider.
-
-## 6. Project organization
-
-```
-Time_Weaving_Motion_Story/
-├── server.py                 FastAPI upload and processing endpoints
-├── run.py                    start the local app
-├── requirements.txt
-├── timeweave/
-│   ├── core.py               foreground extraction, optimizer and compositor
-│   ├── __main__.py           CLI runner
-│   └── __init__.py
-├── web/
-│   ├── index.html            complete interactive interface
-│   ├── style.css
-│   └── app.js
-├── assets/
-│   └── demo_runner.mp4      original H.264 synthetic sample
-├── generate_demo.py         recreate sample (ffmpeg preferred)
-├── scripts/
-│   ├── benchmark_demo.py    baseline/optimizer comparison
-│   └── evaluate_davis.py    official-DAVIS annotation adapter
-├── tests/
-│   ├── test_core.py
-│   └── test_api.py
-├── docs/
-│   ├── REPORT_DRAFT.md
-│   ├── PROPOSAL.md
-│   └── PRESENTATION_OUTLINE.md
-└── outputs/
-    ├── demo/               precomputed downloadable example images and timestamp maps
-    ├── demo_benchmark.csv
-    └── demo_comparison.png
-```
-
-## 7. Scope and limitations
-
-- **Mode A only.** Dominant moving subject, no general multi-person scene synopsis.
-- **Stationary camera**, or very small camera jitter. No general camera registration implemented.
-- Foreground masks may contain shadows or omit a subject; complex occlusions are not reconstructed.
-- The renderer uses an ordinary 2D background and compositing, not a 3D model or a generative image model.
-- Optimizer is deterministic and locally searches candidate combinations, not a guaranteed global optimum.
-- The demo includes an intentionally easy scenario. Claims of real-world superiority require testing multiple DAVIS videos or user videos and conducting preference studies.
-- Video uploads and results are stored **only on your computer** under `outputs/<jobid>/` while the local server is running. Use Clear to delete an output job, or delete `outputs/` entries manually. No analytics or cloud API is used (the page optionally tries to load web fonts, but falls back to system fonts offline).
-- Browser interaction was implemented and the API was tested automatically; some locked-down environments can block automated browser navigation. Manual visual QA on your own browser is still recommended.
-
-## 8. Team roles and final submission
-
-Suggested 4-person division: (1) segmentation and data curation, (2) selection objective/optimization, (3) compositing and artifact handling, (4) frontend, user study and evaluation. Everyone should understand all parts.
-
-For the course, see `docs/PROPOSAL.md`, `docs/REPORT_DRAFT.md`, and `docs/PRESENTATION_OUTLINE.md`. These are **drafts and honest sample results**; they are not a substitute for real-data experiments or your team's final written analysis. For best presentation quality, collect 6–10 varied clips and compare final images side by side.
-
-## 9. Prior work and inspiration
-
-- UC Berkeley CS180/280A Fall 2026 **Sequence Models** lecture: video textures / frame transitions (the class material supplied by the user).
-- Schödl et al., *Video Textures*, SIGGRAPH 2000 (temporal loops; different output goal).
-- Rav-Acha et al., *Making a Long Video Short: Dynamic Video Synopsis*, CVPR 2006 (related multi-time compositing).
-- Video volume / slit-scan and chronophotography: temporal photography precedents.
-- Official [DAVIS 2017](https://davischallenge.org/davis2017/code.html) for annotated video data.
-- OpenCV's [background subtraction tutorial](https://docs.opencv.org/4.x/d1/dc5/tutorial_background_subtraction.html) for classical motion segmentation.
-
-**Originality claim:** We implement a narrow, interpretable, user-controlled aesthetic selection heuristic for one-subject action stories and a local interactive experience. We do **not** claim invention of image compositing, video synopsis, temporal montage, background subtraction, or human pose tracking.
+- Course material on sequence models and video textures provides context for the time-based effect. Related work includes Schödl et al., *Video Textures* (SIGGRAPH 2000), Rav-Acha et al., *Making a Long Video Short: Dynamic Video Synopsis* (CVPR 2006), and chronophotography.
+- The video pipeline adapts classical camera alignment, shadow suppression, graph-cut refinement, and guided filtering. [OpenCV motion estimation](https://docs.opencv.org/4.x/d4/d2c/group__videostab__motion.html) · [Shadow suppression](https://vast.uccs.edu/~tboult/frame/horprasert/) · [GrabCut](https://www.microsoft.com/en-us/research/publication/grabcut-interactive-foreground-extraction-using-iterated-graph-cuts/) · [Guided image filtering](https://people.csail.mit.edu/kaiming/publications/eccv10guidedfilter.pdf)
+- The optional SAM path uses Meta’s video predictor. Robust Video Matting is related work on using temporal information to improve foreground extraction. [SAM 2](https://github.com/facebookresearch/sam2#video-prediction) · [Robust Video Matting](https://openaccess.thecvf.com/content/WACV2022/html/Lin_Robust_High-Resolution_Video_Matting_With_Temporal_Guidance_WACV_2022_paper.html)
+- Project materials for the course are available in the [proposal](docs/PROPOSAL.md), [report draft](docs/REPORT_DRAFT.md), and [presentation outline](docs/PRESENTATION_OUTLINE.md).
