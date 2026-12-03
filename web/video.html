@@ -6,13 +6,13 @@
 </head>
 <body><main class="wrap">
 <header class="topbar"><strong class="wordmark">Time Weaving</strong><a class="secondary-btn" href="/web/index.html">Photo studio</a></header>
-<section class="hero"><h1>Motion <em>trail video.</em></h1><p>Turn a short clip of one moving subject into a video with fading green-to-blue afterimages. A steady shot or gentle pan works best.</p></section>
+<section class="hero"><h1>Motion <em>trail video.</em></h1><p>Two distinct effects: slow-motion activation preserves detailed, colored afterimages over a lime-and-mint scene with a gentle follow-camera zoom; superspeed keeps normal footage and adds a single, soft original-color streak. A steady shot or gentle pan works best.</p></section>
 <div class="studio-grid"><form class="panel" id="controls"><fieldset id="inputs" style="border:0;padding:0;margin:0">
 <label class="section-label" for="source">Source video</label><input style="margin:16px 0;max-width:100%" id="source" type="file" accept="video/*">
 <button type="button" class="demo-btn" id="sample">Use sample runner</button>
-<label class="control-label" for="count">Afterimage count <output id="countLabel">8</output></label>
+<label class="control-label" for="count" id="countTitle">Pose detail <output id="countLabel">8</output></label>
 <input class="range" type="range" id="count" min="2" max="16" value="8">
-<label class="control-label"><span>Half-speed activation and cool background</span><input type="checkbox" id="activate" checked></label>
+<label class="control-label"><span>Slow-motion activation: persistent afterimages, lime/mint grade, follow-camera (off: superspeed streak)</span><input type="checkbox" id="activate" checked></label><p id="modeHelp" class="inspect-note">Activation keeps every distinct captured pose visible, with detailed textures and a subtle subject-following crop.</p>
 <label class="control-label" for="subjectMode">Trail subject <select id="subjectMode"><option value="person">Person only</option><option value="auto">Moving object</option></select></label>
 <label class="control-label" for="extractionModel">Extraction model <select id="extractionModel"><option value="default">Standard</option><option value="sam_fast">SAM 2.1 Tiny (Fast)</option><option value="sam">SAM 2.1 Tiny (Full resolution)</option></select></label>
 <details class="advanced"><summary>Subject extraction</summary><label for="threshold">Foreground threshold</label>
@@ -88,10 +88,10 @@
         <li>
             <canvas role="img" aria-label="Colored afterimages isolated on black"></canvas>
             <div>
-                <h3>Afterimages</h3><p>Color earlier cutouts and fade them over time.</p>
+                <h3>Afterimages / streak</h3><p>Activation stores detailed poses; superspeed draws one blurred, original-color streak.</p>
                 <details class="flow-method">
                     <summary>Pose sampling and optical flow</summary>
-                    <p>The renderer saves a pose when the subject moves far enough or its outline changes enough. Each pose keeps its own green-to-blue tint. Optical flow estimates how pixels move between frames and helps fill gaps between saved poses with a softer trail.</p>
+                    <p>Activation saves distinct, textured poses and retains them throughout the active window. Superspeed instead samples the subject's colors and builds a blurred world-aligned ribbon along its path. No recognizable copies are used in superspeed.</p>
                 </details>
             </div>
         </li>

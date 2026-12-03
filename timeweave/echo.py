@@ -18,9 +18,13 @@ class Echo:
 
 
 class EchoTrail:
-    def __init__(self, count):
+    def __init__(self, count, persistent=False, min_interval=0.0):
         self.count = count
-        self.history = deque(maxlen=3 * count + 1)
+        self.persistent = persistent
+        self.min_interval = min_interval
+        # Persistent mode captures a deliberate series of distinct poses, all
+        # retained for the full activation instead of expiring after 2.8 s.
+        self.history = deque(maxlen=48 if persistent else 3 * count + 1)
         self.serial = 0
 
     def clear(self):
@@ -39,7 +43,7 @@ class EchoTrail:
         if self.history:
             previous = self.history[-1]
             elapsed = t - previous.time
-            if elapsed < 0.45 / self.count:
+            if elapsed < (self.min_interval if self.persistent else 0.45 / self.count):
                 return
             transform = pose @ previous.inverse_pose
             # Convert the registration into the resized image coordinates.
@@ -74,7 +78,7 @@ class EchoTrail:
 
     def visible(self, current, pose, t):
         height, width = current.shape
-        lifetime = 2.8
+        lifetime = float("inf") if self.persistent else 2.8
         candidates = [echo for echo in self.history if 0 < t-echo.time < lifetime]
         # Fixed chronological order keeps pose identities stable between captures.
         visible = []
@@ -87,12 +91,17 @@ class EchoTrail:
                 continue
             age = t-echo.time
             attack = min(1, age/0.09)
-            release = np.clip((age-0.24)/(lifetime-0.24), 0, 1)
-            strength = 0.83 * attack**2 * (3-2*attack) * (1-release**2*(3-2*release))
+            if self.persistent:
+                # Never release a captured pose solely because time has passed.
+                # Opacity stays lower than the live actor to preserve readability.
+                strength = 0.72 * attack**2 * (3-2*attack)
+            else:
+                release = np.clip((age-0.24)/(lifetime-0.24), 0, 1)
+                strength = 0.83 * attack**2 * (3-2*attack) * (1-release**2*(3-2*release))
+                strength *= min(1., (self.count-len(visible))/2)
             if strength < 0.01:
                 continue
-            strength *= min(1., (self.count-len(visible))/2)
             visible.append((echo,warp,exposed,strength))
-            if len(visible) == self.count:
+            if not self.persistent and len(visible) == self.count:
                 break
         return visible

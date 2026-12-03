@@ -2,6 +2,7 @@
 from .continuity import FramePair, PendingFrame
 from .inspection import StageRecorder
 from .echo import EchoTrail
+from .effects import FollowCamera, SpeedStreak, lime_mint_grade
 from .matting import MatteMemory, refine_cutout
 from .person import PersonMatte, connected_live_alpha
 from .sam import SAM_RESOLUTIONS, SamTracker
@@ -39,8 +40,32 @@ def paint_ghost(result, warped_gray, mask, progress, strength):
     region = np.s_[y:y+h, x:x+w]
     patch = result[region]
     alpha = mask[region].astype(np.float32) / 255
-    color = trail_color(warped_gray[region], progress)
+    if warped_gray.ndim == 3:
+        # Store and replay original RGB textures, not a flat monochrome mask.
+        # Keep shading, shirt color and individual limb positions recognizable.
+        original = warped_gray[region].astype(np.float32)
+        gray = cv2.cvtColor(warped_gray[region], cv2.COLOR_BGR2GRAY)
+        tinted = trail_color(gray, progress)
+        color = np.clip(0.46 * original + 0.54 * tinted, 0, 255)
+    else:
+        color = trail_color(warped_gray[region], progress)
     patch += (alpha * strength)[:,:,None] * (color - patch)
+
+
+def paint_textured_pose(canvas, original, warp, exposed, progress, strength):
+    """Warp just the exposed pose region, preserving the captured color texture."""
+    x, y, w, h = cv2.boundingRect(exposed)
+    if not w or not h or strength <= 0:
+        return
+    local = warp.astype(np.float32).copy()
+    local[:, 2] -= np.array([x, y], np.float32)
+    source = cv2.warpAffine(original, local, (w, h))
+    region = np.s_[y:y+h, x:x+w]
+    alpha = exposed[region].astype(np.float32) / 255
+    luma = cv2.cvtColor(source, cv2.COLOR_BGR2GRAY)
+    color = 0.46 * source.astype(np.float32) + 0.54 * trail_color(luma, progress)
+    target = canvas[region]
+    target += (alpha * strength)[:,:,None] * (color - target)
 
 
 def decoded_frames(cap, fps, limit, size):
@@ -91,7 +116,7 @@ def sam_seed(path, times, threshold, person, time, frame):
     return verified if confirmed and verified.any() else None
 
 
-def _render_frames(source, path, times, fps, count, threshold, silent_file, window, limit, last_color_frame, stages, people_only, sam):
+def _render_frames(source, path, times, fps, count, threshold, silent_file, window, limit, last_color_frame, stages, people_only, sam, expected_duration=None):
     height, width = path.frames[0].shape[:2]
     # H.264 with 4:2:0 chroma requires even dimensions. Pad inside FFmpeg.
     padding = "pad=ceil(iw/2)*2:ceil(ih/2)*2"
@@ -100,7 +125,14 @@ def _render_frames(source, path, times, fps, count, threshold, silent_file, wind
         codec="libx264", macro_block_size=1,
         output_params=["-vf", padding, "-preset", "veryfast"],
     )
-    trail = EchoTrail(count)
+    activation = window is not None
+    # Retain every deliberately sampled distinct pose until the activation ends.
+    # Capture density adapts to active duration, keeping CPU usage bounded.
+    span = (window[1]-window[0]) if activation else 0
+    trail = EchoTrail(count, persistent=True,
+                     min_interval=span / max(8, min(24, 2*count))) if activation else None
+    streak = SpeedStreak() if not activation else None
+    follow = FollowCamera(width, height, 1.12) if activation else None
     matte = PersonMatte() if sam is None or people_only else None
     memory = MatteMemory()
     if people_only and matte.model is None:
@@ -122,7 +154,6 @@ def _render_frames(source, path, times, fps, count, threshold, silent_file, wind
     anchor = shot = -1
     center_world = None
     pending = None
-    previous_capture_pose = None
     previous_frame = None
     previous_pose = basis = np.eye(3)
     reanchor = False
@@ -159,7 +190,12 @@ def _render_frames(source, path, times, fps, count, threshold, silent_file, wind
                    and (new_segment or step is None or reanchor)
                    and scene_discontinuity(previous_frame, frame))
             if cut or previous_frame is None:
-                trail.clear()
+                if trail is not None:
+                    trail.clear()
+                if streak is not None:
+                    streak.clear()
+                if follow is not None:
+                    follow.reset()
                 memory.reset()
                 center_world = None
                 previous_pose = basis = np.eye(3)
@@ -176,16 +212,14 @@ def _render_frames(source, path, times, fps, count, threshold, silent_file, wind
                 pose = local_pose @ basis
                 reanchor = False
             previous_pose, previous_frame = pose, frame
-            result = frame.astype(np.float32)
+            # The slow-motion palette is applied AFTER we obtain the subject
+            # mask, allowing equally bright faces and skies to have different hues.
             power = 1.0
-            if window is not None:
+            if activation:
                 start, end = window
-                ramp = min(0.22, (end-start)/4)
-                power = float(np.clip(min(t-start, end-t)/ramp, 0, 1))
+                ramp = min(0.30, (end-start)/4)
+                power = float(np.clip(min(t-start, end-t)/max(ramp,0.01), 0, 1))
                 power = power**2 * (3-2*power)
-                gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)[:,:,None]
-                grade = (0.5*result + 0.5*gray) * np.array([0.96,0.82,0.74], np.float32)
-                result += power * (grade - result)
             empty = np.zeros((height, width), np.uint8)
             aligned_bg = np.zeros_like(frame)
             motion_mask = empty
@@ -247,7 +281,8 @@ def _render_frames(source, path, times, fps, count, threshold, silent_file, wind
                     mask = refine_cutout(frame,bg,confidence,mask)
                 memory.update(mask if (person_locked or used_person) else empty,used_person)
                 if used_person and not person_locked:
-                    trail.clear()
+                    if trail is not None: trail.clear()
+                    if streak is not None: streak.clear()
                     person_locked = True
                 refined += int(used_person)
                 alpha = mask
@@ -276,48 +311,43 @@ def _render_frames(source, path, times, fps, count, threshold, silent_file, wind
                     past = pair.transport(pending.alpha) if pending.capture.any() else None
                 future = pair.transport(live_alpha, from_next=True) if pair and confirmed else None
                 pending.write(writer, stages, future)
-            serial_before = trail.serial
-            owner = trail.history[-1] if trail.history else None
-            if confirmed:
-                trail.advance(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), capture, pose, t)
-                saved = trail.serial != serial_before
-                if saved:
-                    if not stored_poses:
-                        first_color_frame = written
-                    progress = min(1.0, (written - first_color_frame) / max(1, last_color_frame - first_color_frame))
-                    stored_poses[serial_before] = (written, progress)
-                if owner and pair and previous_capture_pose is not None and t-owner.time <= 0.25:
-                    sweep = pair.swept_mask(pending.capture,capture,
-                                             pose @ np.linalg.inv(previous_capture_pose))
-                    # Even when display sampling skips this timestamp, preserve
-                    # its actual silhouette as a lower-opacity intermediate.
-                    if not saved:
-                        sweep = np.maximum(sweep,capture)
-                    if sweep.any():
-                        to_owner = np.linalg.inv(pose @ owner.inverse_pose)
-                        patch = cv2.warpAffine(sweep,to_owner[:2],size)
-                        owner.fill = patch if owner.fill is None else np.maximum(owner.fill,patch)
-            previous_capture_pose = pose if confirmed else None
-            if power:
-                visible = trail.visible(alpha, pose, t)
-                peak_echoes = max(peak_echoes, len(visible))
-            if visible:
-                for echo, warp, _, strength in reversed(visible):
-                    if echo.fill is None:
-                        continue
-                    _, progress = stored_poses[echo.serial]
-                    fill = cv2.warpAffine(echo.fill,warp,size)
-                    gray = np.full_like(fill,115)
-                    for layer in (ghost_view,result):
-                        paint_ghost(layer, gray, fill, progress, 0.40 * power * strength)
+            graded = lime_mint_grade(frame, live_alpha, power) if activation else frame.astype(np.float32)
+            result = graded.copy()
+            if activation:
+                serial_before = trail.serial
+                if confirmed:
+                    trail.advance(frame.copy(), capture, pose, t)
+                    saved = trail.serial != serial_before
+                    if saved:
+                        if not stored_poses:
+                            first_color_frame = written
+                        progress = min(1.0, (written - first_color_frame) / max(1, last_color_frame - first_color_frame))
+                        stored_poses[serial_before] = (written, progress)
+                if power:
+                    visible = trail.visible(live_alpha, pose, t)
+                    peak_echoes = max(peak_echoes, len(visible))
                 for echo, warp, exposed, strength in reversed(visible):
                     _, progress = stored_poses[echo.serial]
-                    gray = cv2.warpAffine(echo.frame, warp, size)
-                    paint_ghost(ghost_view, gray, exposed, progress, power * strength)
-                    paint_ghost(result, gray, exposed, progress, power * strength)
+                    paint_textured_pose(ghost_view, echo.frame, warp, exposed, progress, power * strength)
+                    paint_textured_pose(result, echo.frame, warp, exposed, progress, power * strength)
+                viewport = follow.matrix(live_alpha)
+                live_frame = np.uint8(np.clip(graded,0,255))
+                annotations = {"mask": extraction, "saved": saved,
+                               "echoes": [stored_poses[e.serial][0] for e,*_ in visible]}
+            else:
+                # Superspeed keeps the original footage, timing, and subject
+                # colors. It NEVER paints full silhouette snapshots.
+                if confirmed:
+                    streak.advance(frame, capture, pose, t)
+                ribbon, opacity, contraction = streak.render(frame.shape, pose, t, expected_duration)
+                ghost_view = ribbon * opacity[:,:,None]
+                result += opacity[:,:,None] * (ribbon - result)
+                viewport = None
+                live_frame = None
+                annotations = {"mask": extraction, "saved": False,
+                               "echoes": [], "streak_contraction": round(contraction,3)}
             pending = PendingFrame(frame,aligned_bg,motion_mask,capture,live_alpha,past,ghost_view,result,
-                                   {"mask": extraction, "saved": saved,
-                                    "echoes": [stored_poses[e.serial][0] for e,*_ in visible]}, raw)
+                                   annotations, raw, live_frame, viewport)
             written += 1
         if pending is not None:
             pending.write(writer, stages, None)
@@ -366,7 +396,7 @@ def process_trail_video(source, output, count=8, threshold=25, activate=False, p
         last_color_frame = end_frame - 2
         written, detected, refined, peak_echoes, matte_available, sam_frames = _render_frames(
             source, path, np.asarray(times), fps, count, threshold, silent, window, limit, last_color_frame,
-            stages, people_only, sam,
+            stages, people_only, sam, (window[1] + (duration * 0.15) if window else duration),
         )
         finished = Path(tmp) / "finished.mp4"
         subprocess.run([

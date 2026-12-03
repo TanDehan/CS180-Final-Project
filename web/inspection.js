@@ -7,7 +7,7 @@ const openInspection = (() => {
         ['Background', 'The estimated background aligned to this frame. Black areas can indicate missing coverage or failed alignment.'],
         ['Motion mask', 'Strong changes seed the motion mask. Connected weaker changes can recover limbs. Check for missing feet, shadows, or pavement here.'],
         ['Subject cutout', 'The cutout eligible for capture on this frame. The composite can still protect the live subject using neighboring frames when capture is withheld.'],
-        ['Afterimages', 'Stored poses and their softer motion fill, after live-subject protection, isolated on black. Select a pose below to inspect the cutout it came from.'],
+        ['Afterimages / streak', 'Activation shows persistent textured pose copies; superspeed shows one diffuse, original-color streak. The live subject is restored over the effect.'],
         ['Composite', 'The final frame after adding the trails and restoring the current subject.'],
         ['Person probability', 'Person-model output before clipping to the joints, for the accepted detection. Black when no detection was accepted.'],
         ['Live protection', 'The exact mask used before export. White restores source pixels fully, gray partially, and black leaves the effect visible.'],
@@ -47,7 +47,7 @@ const openInspection = (() => {
         const frame = data.inspection.frames[index];
         el('frameSlider').value = index;
         el('frameLabel').value = (index/data.fps).toFixed(2) + ' s · ' + (index+1) + '/' + data.frames;
-        el('frameInfo').textContent = frame.mask + ' · ' + (frame.saved ? 'New pose stored' : 'No new pose stored') + ' · Visible afterimages: ' + frame.echoes.length;
+        el('frameInfo').textContent = frame.mask + ' · ' + (data.activation_window ? ((frame.saved ? 'New pose stored' : 'No new pose stored') + ' · Visible afterimages: ' + frame.echoes.length) : ('Diffuse streak · contraction: ' + Math.round(100*(frame.streak_contraction || 0)) + '%')); 
         const links = el('poseLinks');
         links.replaceChildren();
         if (selected === 4 && frame.echoes.length) {

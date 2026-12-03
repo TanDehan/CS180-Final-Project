@@ -17,6 +17,16 @@ function chooseSource(useSample) {
 get('source').onchange = () => chooseSource(false);
 get('sample').onclick = () => chooseSource(true);
 get('count').oninput = () => { get('countLabel').value = get('count').value; };
+function updateModeHelp() {
+    const activation = get('activate').checked;
+    get('modeHelp').textContent = activation
+        ? 'Activation: half-speed, persistent textured copies, lime scene / mint subject, plus a gentle follow-camera zoom.'
+        : 'Superspeed: original colors and duration, one soft subject-color streak which accelerates inward at the end; no zoom.';
+    get('countTitle').style.opacity = activation ? '1' : '0.55';
+    get('count').disabled = !activation;
+}
+get('activate').onchange = updateModeHelp;
+updateModeHelp();
 get('controls').onsubmit = async event => {
     event.preventDefault();
     const useSample = sample;
@@ -50,7 +60,10 @@ get('controls').onsubmit = async event => {
             'SAM 2.1 Tiny tracked the subject on ' + data.sam_matte_frames + ' of ' + data.frames + ' frames.' :
             data.person_model_loaded ? 'Person model loaded · confirmed on ' + data.person_matte_frames + ' of ' + data.frames + ' frames.' :
             'Motion-only extraction. Install requirements.txt to enable MediaPipe refinement.';
-        get('status').textContent = data.duration.toFixed(1) + ' seconds rendered. Requested ' + data.afterimages + ' afterimages · peak drawn ' + data.peak_visible_afterimages + '. ' + method;
+        const effect = data.activation_window
+            ? 'Activation: persistent textured poses · peak visible ' + data.peak_visible_afterimages + ' · follow-camera 1.12×.'
+            : 'Superspeed: one continuous original-color streak · normal-speed footage.';
+        get('status').textContent = data.duration.toFixed(1) + ' seconds rendered. ' + effect + ' ' + method;
         if (previous) fetch('/api/results/' + previous, {method:'DELETE'}).catch(() => {});
     } catch (error) {
         get('status').textContent = error.message;

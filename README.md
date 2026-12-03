@@ -1,6 +1,6 @@
 # Time Weaving | Motion Story
 
-Time Weaving is a local computer vision project for turning a short video of one moving subject into a motion trail video or a single photograph. The **Motion Trail Video** studio produces an MP4 with fading afterimages and an interactive breakdown of the rendering process. The **Photo Studio** produces a PNG that combines selected moments and lets you compare them with evenly spaced poses.
+Time Weaving is a local computer vision project for turning a short video of one moving subject into a motion trail video or a single photograph. The **Motion Trail Video** studio produces two separate effects: **Activation** creates a half-speed video with persistent, detailed colored copies of distinct poses, a lime/mint split-toned scene, and a 1.12× subject-follow camera crop; **Superspeed** preserves original colors and playback timing, drawing only one diffused streak along the path that contracts inward at the end. The interactive breakdown works for both. The **Photo Studio** produces a PNG that combines selected moments and lets you compare them with evenly spaced poses.
 
 ## Quick start
 
@@ -51,16 +51,16 @@ Use `curl.exe` for the download in PowerShell. CPU renders can take several minu
 ## Motion Trail Video
 
 1. Upload a clip or use the bundled runner. Choose **Trail subject**, **Extraction model**, and an **Afterimage count** from 2 to 16.
-2. Leave **Half-speed activation and cool background** enabled to slow the middle portion of the clip to half speed and fade in a cool background grade. Turn it off for a trail at normal speed.
+2. **Activation ON:** the middle of the clip slows to half speed; the background smoothly grades from dark green (#052716 / #14682E) to lime (#2DFF3B), while the live subject is independently graded mint/aqua (#3EF5C1 to #73FFE6). Colored, textured afterimages accumulate and stay visible until activation ends. A lightly zoomed (1.12×) virtual camera follows the subject in the final composite only. The afterimage-count setting controls pose sampling sensitivity, with capture density bounded for CPU rendering. **Activation OFF (Superspeed):** original-speed, original-color footage remains visible; a single soft, original-color directional streak follows the moving subject and contracts rapidly at the end. This mode does not zoom or show recognizable ghost figures.
 3. Select **Generate trail video**. Play the preview or choose **Download MP4**.
 
 The renderer estimates camera motion using Lucas–Kanade feature tracking and a RANSAC similarity transform. A pixel-wise median of aligned frames estimates the background. Strong and weak motion thresholds locate the subject, while a brightness and color comparison suppresses likely shadows. The selected extraction method refines the cutout.
 
-The renderer saves a pose when the subject changes position or silhouette enough. Each historical pose keeps its assigned color as it fades, with earlier captures green and later ones moving through teal toward blue. Optical flow helps fill short gaps between poses. Alpha blending overlays the trail, and the live subject mask restores the subject in front. The result reports both the requested afterimage count and the peak actually displayed.
+In Activation the renderer captures a distinct pose only when sufficient shape/position changes have occurred and enough time has passed, retaining original RGB textures and their own green-to-blue tint. It keeps saved poses visible throughout the active window, and fades their overall appearance with the activation window; early pictures are not expired by age. The activation look is composited before restoring a separately mint-graded live subject, then the final composite is cropped around a smoothed tracked center. A slight zoom cannot reveal scenery beyond the source frame, so the missing margins are edge-extended when the actor reaches an edge. In Superspeed, the renderer uses moving-subject color samples to draw and blur a single world-aligned ribbon; it never uses distinct full-body pose silhouettes. At the end, the ribbon contracts toward the live subject while the underlying footage remains unchanged. A peak afterimage count is only relevant to Activation.
 
 ### Inspect the render
 
-- **How your motion trail was made** shows six synchronized stages from the rendered upload. Scrub the shared timeline to compare the source frame, aligned background, motion mask, subject cutout, afterimages, and final composite. Expand a method note to see how that stage works. The cutout note describes the extraction method used and the status of the displayed frame.
+- **How your motion trail was made** shows six synchronized stages from the rendered upload. Scrub the shared timeline to compare the source frame, aligned background, motion mask, subject cutout, afterimages, and final composite. Expand a method note to see how that stage works. The cutout note describes the extraction method used and the status of the displayed frame. The final composite stage shows the follow-camera crop only in Activation; extraction stages remain in original image coordinates.
 - **Inspect this frame** opens the detailed nine-stage inspector at the current preview time. It includes the person probability or SAM mask, live protection mask, and protection overlay. Zoom in or select an afterimage timestamp to inspect the pose that produced it. Both views use the output timeline, including half-speed sections.
 
 ## Photo Studio

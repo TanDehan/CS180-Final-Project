@@ -10,42 +10,6 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def test_video_upload_and_playback(monkeypatch):
     from timeweave import video
-
-    # Drop both anchor and consecutive-frame registration on three frames.
-    register = video.camera_step
-    last_frame = None
-    index = -1
-
-    def interrupted_registration(previous, frame, subject=None):
-        nonlocal index, last_frame
-        if frame is not last_frame:
-            index += 1
-            last_frame = frame
-        if 48 <= index <= 50:
-            return None
-        return register(previous, frame, subject)
-
-    monkeypatch.setattr(video, "camera_step", interrupted_registration)
-    paint = video.paint_ghost
-    visible_poses = video.EchoTrail.visible
-    palette_progress = []
-    painted_poses = []
-    visible_groups = []
-
-    def record_visible(trail, current, pose, time):
-        visible = visible_poses(trail, current, pose, time)
-        echoes = [echo for echo, *_ in reversed(visible)]
-        visible_groups.append([echo.serial for echo in echoes])
-        painted_poses.extend(echo.serial for echo in echoes if echo.fill is not None for _ in range(2))
-        painted_poses.extend(echo.serial for echo in echoes for _ in range(2))
-        return visible
-
-    def record_palette(result, gray, mask, progress, strength):
-        palette_progress.append(progress)
-        paint(result, gray, mask, progress, strength)
-
-    monkeypatch.setattr(video, "paint_ghost", record_palette)
-    monkeypatch.setattr(video.EchoTrail, "visible", record_visible)
     source = ROOT / "assets/demo_runner.mp4"
     response = request("POST", "/api/process", data={"output_mode": "video", "moments": "3"},
                        files={"file": (source.name, source.read_bytes(), "video/mp4")})
@@ -56,21 +20,11 @@ def test_video_upload_and_playback(monkeypatch):
         stages = result["inspection"]
         assert len(stages["frames"]) == result["frames"]
         assert request("GET", f"/results/{job}/" + stages["video"]).status_code == 200
-        for detail in stages["frames"][48:51]:
-            assert detail["echoes"] and not detail["saved"]
-            assert "retaining earlier poses" in detail["mask"]
-        for index, detail in enumerate(stages["frames"]):
-            for source_index in detail["echoes"]:
-                assert source_index < index and stages["frames"][source_index]["saved"]
-        assert any(detail["echoes"] for detail in stages["frames"])
-        colors = {}
-        for serial, progress in zip(painted_poses, palette_progress, strict=True):
-            assert colors.setdefault(serial, progress) == progress
-        ordered_colors = [colors[serial] for serial in sorted(colors)]
-        assert ordered_colors == sorted(set(ordered_colors))
-        assert ordered_colors[0] == 0
-        assert ordered_colors[-1] > 0.9
-        assert any(len({colors[serial] for serial in group}) > 1 for group in visible_groups)
+        # Superspeed must NOT create discrete, recognizable ghost poses.
+        assert not any(detail["saved"] or detail["echoes"] for detail in stages["frames"])
+        assert max(detail["streak_contraction"] for detail in stages["frames"]) > .9
+        assert result["peak_visible_afterimages"] == 0
+        assert result["activation_window"] is None
         assert result["frames"] == 144
         assert abs(result["duration"] - 6) < 0.01
         assert request("GET", f"/results/{job}/trail.mp4").status_code == 200
@@ -82,9 +36,10 @@ def test_video_upload_and_playback(monkeypatch):
             ok1, rendered = output.read()
             ok2, frame = original.read()
             assert ok1 and ok2
-            # At frame 18 the runner has moved on from the left side of the road.
-            difference = cv2.absdiff(rendered, frame)[150:280, 50:190]
-            assert np.count_nonzero(difference.max(axis=2) > 25) > 300
+            difference = cv2.absdiff(rendered, frame)
+            # The streak changes moving-object regions, not normal sky colors.
+            assert np.count_nonzero(difference[150:280].max(axis=2)>25) > 300
+            assert np.mean(difference[:60]) < 6
         finally:
             output.release()
             original.release()
@@ -117,7 +72,7 @@ def test_fast_sam_demo_renders_tracked_masks(monkeypatch):
                 yield time, frame, seed_at(time, frame)
 
     monkeypatch.setattr(video, "SamTracker", DemoTracker)
-    response = request("POST", "/api/demo", data={"output_mode": "video", "extraction_model": "sam_fast"})
+    response = request("POST", "/api/demo", data={"output_mode": "activation", "extraction_model": "sam_fast"})
     assert response.status_code == 200, response.text
     result = response.json()
     try:

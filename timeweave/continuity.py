@@ -94,11 +94,19 @@ class PendingFrame:
     result: np.ndarray
     details: dict
     raw: np.ndarray | None = None
+    live_frame: np.ndarray | None = None
+    view_matrix: np.ndarray | None = None
 
     def write(self, writer, stages, future):
         protection = live_protection(self.alpha,self.past,future)
         weight = protection[:,:,None].astype(np.float32)/255
-        composite = np.uint8(np.clip(self.result + weight*(self.frame-self.result),0,255))
+        live = self.frame if self.live_frame is None else self.live_frame
+        composite = np.uint8(np.clip(self.result + weight*(live-self.result),0,255))
+        # Camera-follow is a display-space effect. Masks, flow and source
+        # inspection remain in unzoomed camera coordinates.
+        if self.view_matrix is not None:
+            from .effects import follow_frame
+            composite = follow_frame(composite, self.view_matrix)
         writer.send(composite)
         stages.write(self.frame,self.background,self.motion,self.capture,
                      self.ghosts*(1-weight),composite,self.details,protection,self.raw)
