@@ -13,7 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 from timeweave.core import process_video
 from timeweave.sam import SAM_RESOLUTIONS
-from timeweave.video import process_trail_video
+from timeweave.video import process_trail_video, process_dual_trail_video
 
 ROOT=Path(__file__).resolve().parent
 OUTPUT=ROOT/'outputs'
@@ -33,6 +33,10 @@ async def health():
     return {'ok':True,'name':'Time Weaving','version':'1.0.0'}
 
 async def render_job(src, jobdir, moments, style, threshold, output_mode, people_only, extraction_model):
+    if output_mode == 'both':
+        return await run_in_threadpool(
+            process_dual_trail_video, src, jobdir, moments, threshold, people_only, extraction_model,
+        )
     if output_mode in {'video', 'activation'}:
         return await run_in_threadpool(
             process_trail_video, src, jobdir, moments, threshold,
@@ -50,7 +54,7 @@ def validate_extraction_model(output_mode, extraction_model):
 
 @app.post('/api/process')
 async def process(file: UploadFile=File(...),moments:int=Form(5),style:str=Form('balanced'),threshold:float=Form(25),output_mode:str=Form('photo'),people_only:bool=Form(False),extraction_model:str=Form('default')):
-    if output_mode not in {'photo','video','activation'}:
+    if output_mode not in {'photo','video','activation','both'}:
         raise HTTPException(400,'Unknown output mode')
     validate_extraction_model(output_mode, extraction_model)
     if moments<2 or moments>(10 if output_mode=='photo' else 16):
@@ -90,7 +94,7 @@ async def process(file: UploadFile=File(...),moments:int=Form(5),style:str=Form(
 
 @app.post('/api/demo')
 async def demo(moments:int=Form(5),style:str=Form('balanced'),threshold:float=Form(25),output_mode:str=Form('photo'),people_only:bool=Form(False),extraction_model:str=Form('default')):
-    if output_mode not in {'photo','video','activation'} or moments<2 or moments>(10 if output_mode=='photo' else 16) or style not in {'clean','balanced','dynamic'} or not 8<=threshold<=100:
+    if output_mode not in {'photo','video','activation','both'} or moments<2 or moments>(10 if output_mode=='photo' else 16) or style not in {'clean','balanced','dynamic'} or not 8<=threshold<=100:
         raise HTTPException(400,'Invalid demo settings')
     validate_extraction_model(output_mode, extraction_model)
     job=uuid.uuid4().hex[:12]

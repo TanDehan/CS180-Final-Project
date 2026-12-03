@@ -13,7 +13,7 @@ def request(method,url,**kw):
 
 def test_home_and_health():
     r=request('GET','/')
-    assert r.status_code==200 and b'Generate trail video' in r.content
+    assert r.status_code==200 and b'Generate both videos' in r.content
     assert request('GET','/api/health').json()['ok'] is True
 
 def test_process_upload_and_delete():

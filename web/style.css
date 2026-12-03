@@ -91,3 +91,9 @@
     #flowSlider { flex-basis: 100%; order: 1; min-width: 0; margin: 0; }
     #flowTime { margin-inline-start: auto; min-width: 0; }
 }
+
+/* Two separately downloadable videos, each with its own playback and inspection. */
+.video-output + .video-output { margin-top: 26px; padding-top: 24px; border-top: 1px solid #344b46; }
+.video-output h3 { font-size: 15px; margin-bottom: 9px; color: #e8f7eb; }
+.video-output video { display: block; margin-top: 14px; border-radius: 6px; aspect-ratio: 16 / 9; object-fit: contain; }
+.output-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; margin: 17px 0 3px; }

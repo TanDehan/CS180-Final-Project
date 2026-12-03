@@ -368,7 +368,7 @@ def _render_frames(source, path, times, fps, count, threshold, silent_file, wind
     return written, detected, refined, peak_echoes, matte is not None and matte.model is not None, sam_frames
 
 
-def process_trail_video(source, output, count=8, threshold=25, activate=False, people_only=False, extraction_model="default"):
+def process_trail_video(source, output, count=8, threshold=25, activate=False, people_only=False, extraction_model="default", video_filename="trail.mp4", stages_filename="stages.mp4"):
     sam_resolution = SAM_RESOLUTIONS.get(extraction_model)
     if extraction_model != "default" and sam_resolution is None:
         raise ValueError("Unknown subject extraction model.")
@@ -405,11 +405,34 @@ def process_trail_video(source, output, count=8, threshold=25, activate=False, p
             "-c:v", "copy", "-c:a", "aac", "-t", str(written / fps),
             "-movflags", "+faststart", str(finished),
         ], check=True, capture_output=True)
-        finished.replace(output / "trail.mp4")
-        (Path(tmp)/"stages.mp4").replace(output/"stages.mp4")
-    return {"video": "trail.mp4", "frames": written, "inspection": {"video": "stages.mp4",
+        finished.replace(output / video_filename)
+        (Path(tmp)/"stages.mp4").replace(output/stages_filename)
+    return {"video": video_filename, "frames": written, "inspection": {"video": stages_filename,
             "tile_size": [stages.tile_w, stages.tile_h], "frames": stages.details}, "fps": fps,
             "duration": written / fps, "detected_frames": detected, "person_matte_frames": refined,
             "person_model_loaded": matte_available, "peak_visible_afterimages": peak_echoes,
             "afterimages": count, "activation_window": window, "extraction_model": extraction_model,
             "sam_matte_frames": sam_frames, "sam_resolution": sam_resolution}
+
+
+def process_dual_trail_video(source, output, count=8, threshold=25, people_only=False, extraction_model="default"):
+    """Make TWO distinct MP4s from the same unmodified source upload.
+
+    Activation retimes only its own working copy. Superspeed always decodes
+    the ORIGINAL file, so its color, audio and playback speed remain intact.
+    Each result has its own inspectable stage recording and metadata.
+    """
+    print("Time Weaving: 1/2 preparing and rendering slow-motion activation", flush=True)
+    activation = process_trail_video(
+        source, output, count, threshold, True, people_only, extraction_model,
+        video_filename="activation.mp4", stages_filename="activation_stages.mp4",
+    )
+    print("Time Weaving: 2/2 rendering original-speed superspeed streak", flush=True)
+    superspeed = process_trail_video(
+        source, output, count, threshold, False, people_only, extraction_model,
+        video_filename="superspeed.mp4", stages_filename="superspeed_stages.mp4",
+    )
+    print("Time Weaving: both outputs completed", flush=True)
+    # Top-level fields retain compatibility with single-video consumers.
+    return {**activation, "output_mode": "both",
+            "outputs": {"activation": activation, "superspeed": superspeed}}

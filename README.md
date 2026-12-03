@@ -1,6 +1,6 @@
 # Time Weaving | Motion Story
 
-Time Weaving is a local computer vision project for turning a short video of one moving subject into a motion trail video or a single photograph. The **Motion Trail Video** studio produces two separate effects: **Activation** creates a half-speed video with persistent, detailed colored copies of distinct poses, a lime/mint split-toned scene, and a 1.12× subject-follow camera crop; **Superspeed** preserves original colors and playback timing, drawing only one diffused streak along the path that contracts inward at the end. The interactive breakdown works for both. The **Photo Studio** produces a PNG that combines selected moments and lets you compare them with evenly spaced poses.
+Time Weaving is a local computer vision project for turning a short video of one moving subject into a motion trail video or a single photograph. The **Motion Trail Video** studio generates **two downloadable MP4 outputs from a single upload**: **Activation** creates a half-speed video with persistent, detailed colored copies of distinct poses, a lime/mint split-toned scene, and a 1.12× subject-follow camera crop; **Superspeed** preserves original colors and playback timing, drawing only one diffused streak along the path that contracts inward at the end. Each result has its own interactive processing breakdown and frame inspector. The **Photo Studio** produces a PNG that combines selected moments and lets you compare them with evenly spaced poses.
 
 ## Quick start
 
@@ -18,7 +18,7 @@ python run.py
 In Windows PowerShell:
 
 ```powershell
-python -m venv .venv
+py -3.12 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 $env:SAM2_BUILD_CUDA = '0'
 python -m pip install -r requirements.txt
@@ -27,7 +27,7 @@ python run.py
 
 `SAM2_BUILD_CUDA=0` skips compiling SAM’s optional CUDA extension. SAM uses CUDA when available and CPU otherwise.
 
-Open [Motion Trail Video](http://127.0.0.1:8000/), select **Use sample runner**, then **Generate trail video**. The sample switches the subject setting to **Moving object**. Choose **Photo studio** in the header to open the still-image workflow.
+Open [Motion Trail Video](http://127.0.0.1:8000/), select **Use sample runner**, then **Generate both videos**. The sample switches the subject setting to **Moving object**. Choose **Photo studio** in the header to open the still-image workflow.
 
 If port 8000 is occupied, run `python -m uvicorn server:app --host 127.0.0.1 --port 8001` and open [the app on port 8001](http://127.0.0.1:8001/).
 
@@ -50,13 +50,21 @@ Use `curl.exe` for the download in PowerShell. CPU renders can take several minu
 
 ## Motion Trail Video
 
-1. Upload a clip or use the bundled runner. Choose **Trail subject**, **Extraction model**, and an **Afterimage count** from 2 to 16.
-2. **Activation ON:** the middle of the clip slows to half speed; the background smoothly grades from dark green (#052716 / #14682E) to lime (#2DFF3B), while the live subject is independently graded mint/aqua (#3EF5C1 to #73FFE6). Colored, textured afterimages accumulate and stay visible until activation ends. A lightly zoomed (1.12×) virtual camera follows the subject in the final composite only. The afterimage-count setting controls pose sampling sensitivity, with capture density bounded for CPU rendering. **Activation OFF (Superspeed):** original-speed, original-color footage remains visible; a single soft, original-color directional streak follows the moving subject and contracts rapidly at the end. This mode does not zoom or show recognizable ghost figures.
-3. Select **Generate trail video**. Play the preview or choose **Download MP4**.
+1. Upload an original video or choose **Use sample runner**. Select **Trail subject**, **Extraction model**, and the pose-sampling detail level (2–16).
+2. Press **Generate both videos**. The server produces **two independent results from the same original upload**, not two variations of a retimed output:
+   - **Activation (`activation.mp4`):** the middle section slows to half speed; lime/mint grading separates background and live subject. Detailed, tinted afterimages persist throughout activation, and a 1.12× virtual camera follows the subject.
+   - **Superspeed (`superspeed.mp4`):** the original frame timing, natural scene colors, and original audio (when present) are retained. Only **one soft, directional streak** made from the subject's original colors is drawn along the path, with no identifiable copied faces, hands, or limbs. The streak accelerates inward and contracts at the end. **No slow motion or camera-follow zoom.**
+3. The page shows **two players and two separate Download MP4 buttons**, plus a frame-inspection button for each result. The server terminal announces rendering stages **1/2** and **2/2**. Processing of the two versions is sequential; choosing SAM means its model is run once per output, which can be slow on a CPU.
+
+**Speed note:** Activation's FFmpeg interpolation now defaults to the fast `blend` method, rather than CPU-intensive motion-compensated `mci`. If higher-quality optical-flow interpolation is worth the additional computation, set `TIMEWEAVE_INTERPOLATION=mci` before launching. Use `TIMEWEAVE_INTERPOLATION=dup` for the fastest, less-smooth frame duplication. A CUDA-enabled PyTorch install accelerates SAM, but does not accelerate this FFmpeg filter.
 
 The renderer estimates camera motion using Lucas–Kanade feature tracking and a RANSAC similarity transform. A pixel-wise median of aligned frames estimates the background. Strong and weak motion thresholds locate the subject, while a brightness and color comparison suppresses likely shadows. The selected extraction method refines the cutout.
 
-In Activation the renderer captures a distinct pose only when sufficient shape/position changes have occurred and enough time has passed, retaining original RGB textures and their own green-to-blue tint. It keeps saved poses visible throughout the active window, and fades their overall appearance with the activation window; early pictures are not expired by age. The activation look is composited before restoring a separately mint-graded live subject, then the final composite is cropped around a smoothed tracked center. A slight zoom cannot reveal scenery beyond the source frame, so the missing margins are edge-extended when the actor reaches an edge. In Superspeed, the renderer uses moving-subject color samples to draw and blur a single world-aligned ribbon; it never uses distinct full-body pose silhouettes. At the end, the ribbon contracts toward the live subject while the underlying footage remains unchanged. A peak afterimage count is only relevant to Activation.
+In Activation, the renderer captures a distinct pose only when sufficient shape/position changes have occurred and enough time has passed, retaining original RGB textures and their own green-to-blue tint. It keeps saved poses visible throughout the active window, and fades their overall appearance with the activation window; early pictures are not expired by age. The activation look is composited before restoring a separately mint-graded live subject, then the final composite is cropped around a smoothed tracked center. A slight zoom cannot reveal scenery beyond the source frame, so the missing margins are edge-extended when the actor reaches an edge. In Superspeed, the renderer uses moving-subject color samples to draw and blur a single world-aligned ribbon; it never uses distinct full-body pose silhouettes. At the end, the ribbon contracts toward the live subject while the underlying footage remains unchanged. A peak afterimage count is only relevant to Activation.
+
+### Output files and API
+
+Under `outputs/<job_id>/`, the two video files are `activation.mp4` and `superspeed.mp4`; their inspection videos are `activation_stages.mp4` and `superspeed_stages.mp4`. In API requests use `output_mode=both`. The response includes `outputs.activation` and `outputs.superspeed`, each with its own `video`, `duration`, `fps`, and `inspection` data. `output_mode=activation` and `output_mode=video` are still accepted for single-output API clients. `output_mode=photo` is unchanged.
 
 ### Inspect the render
 
@@ -73,7 +81,7 @@ Photo Studio is the original Mode A implementation. It estimates a static backgr
 
 - Both studios work best with one clearly separated moving subject and a short clip, ideally 5–15 seconds. Use a fixed camera for Photo Studio. Motion Trail Video can handle gentle pans when enough background stays visible. Strong parallax, low light, busy backgrounds, and multiple crossing subjects can degrade extraction.
 - The upload limit is 120 MB. The app accepts MP4, MOV, AVI, MKV, WEBM, and M4V. H.264 MP4 is a good starting point when a codec gives trouble. Processing uses up to 25 seconds of source footage and a maximum working width of 640 pixels. Video output runs at up to 30 fps and includes AAC audio when present.
-- Uploads and outputs stay under `outputs/<job_id>/` on the computer running the app. **Clear** in Photo Studio deletes its current job. The video page removes the previous job after a successful rerender. A downloaded copy is stored wherever the browser saves it.
+- Uploads and outputs stay under `outputs/<job_id>/` on the computer running the app. **Clear** in Photo Studio deletes its current job. The video page removes the previous job (both outputs) after a successful rerender. A downloaded copy is stored wherever the browser saves it.
 
 ## CLI, tests, and evaluation
 

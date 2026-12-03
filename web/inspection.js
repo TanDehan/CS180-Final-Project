@@ -14,6 +14,7 @@ const openInspection = (() => {
         ['Protection overlay', 'Green shows live protection on the source frame. Inspect the raised limb and the background just outside its outline.']
     ];
     let data, selected = 0, index = 0, pending = null;
+    let sourceVideo = el('preview');
     const buttons = steps.map(([label], i) => {
         const b = document.createElement('button');
         b.type = 'button'; b.textContent = (i+1) + '. ' + label;
@@ -82,7 +83,7 @@ const openInspection = (() => {
         video.requestVideoFrameCallback(update);
     } else video.ontimeupdate = () => track(video.currentTime);
     el('stagePlay').onclick = () => {
-        if (video.paused) {el('preview').pause(); video.play().catch(() => {});}
+        if (video.paused) {sourceVideo.pause(); video.play().catch(() => {});}
         else video.pause();
     };
     video.onplay = () => {el('stagePlay').textContent='Pause';};
@@ -90,13 +91,10 @@ const openInspection = (() => {
     el('frameSlider').oninput = e => seek(Number(e.target.value));
     el('frameBack').onclick = () => seek(index-1);
     el('frameNext').onclick = () => seek(index+1);
-    el('inspectHere').onclick = () => {
-        const final = el('preview'); final.pause();
-        seek(at(final.currentTime)); select(5);
-        el('inspector').scrollIntoView({block:'start'});
-    };
     el('preview').addEventListener('play', () => video.pause());
-    return (result, base) => {
+    el('superspeedPreview').addEventListener('play', () => video.pause());
+    return (result, base, source, jumpToFrame = false) => {
+        sourceVideo = source || el('preview');
         video.pause();
         data = result; index = 0; pending = 0;
         buttons[6].textContent = data.sam_resolution ? '7. SAM mask' : '7. Person probability';
@@ -105,7 +103,12 @@ const openInspection = (() => {
         el('inspectScreen').style.setProperty('--aspect', w/h);
         el('frameSlider').max = data.frames-1;
         video.src = base + data.inspection.video;
-        el('inspector').hidden = false; el('inspectHere').hidden = false;
-        select(0);
+        el('inspector').hidden = false;
+        select(jumpToFrame ? 5 : 0);
+        if (jumpToFrame) {
+            sourceVideo.pause();
+            seek(at(sourceVideo.currentTime));
+            el('inspector').scrollIntoView({block:'start'});
+        }
     };
 })();
