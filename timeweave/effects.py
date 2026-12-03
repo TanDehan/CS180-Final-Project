@@ -1,6 +1,6 @@
 """Visual treatments used by the two intentionally distinct video modes.
 
-Activation: adaptive lime scenery / mint subject and a gently following crop.
+Activation: adaptive lime scenery / ORIGINAL-COLOR live subject and a following crop.
 Superspeed: one diffuse, original-color motion ribbon (never silhouette copies).
 Both operate on CPU with OpenCV and on the existing 640px working frames.
 """
@@ -32,37 +32,35 @@ def _ramp(luma: np.ndarray, stops: tuple) -> np.ndarray:
 
 
 def lime_mint_grade(frame: np.ndarray, subject_alpha: np.ndarray, amount: float) -> np.ndarray:
-    """Split-tone the background and live subject independently, preserving luminance.
+    """Apply the adaptive lime scene grade, leaving the live subject ungraded.
 
-    Percentile exposure normalization adapts the palette anchors to the clip. A
-    high-frequency luminance residual retains texture in faces and clothing.
-    amount=0 is guaranteed to return the original pixels.
+    The historical function name is retained for compatibility. The moving
+    person must keep their source colors (skin, clothing and shading); only
+    scenery is graded. The soft subject matte makes the boundary natural,
+    and the final compositor restores the original subject again on top of
+    the colored, persistent afterimages.
     """
     amount = float(np.clip(amount, 0, 1))
-    if amount <= 0:
-        return frame.astype(np.float32)
     src = frame.astype(np.float32)
+    if amount <= 0:
+        return src
     gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY).astype(np.float32)
     tiny = cv2.resize(gray, (max(12, frame.shape[1] // 4), max(12, frame.shape[0] // 4)))
     low, high = np.percentile(tiny, (4, 97))
     high = max(low + 35, high)
-    # Keep the scale robust on both low- and high-contrast scenes.
     level = np.clip((gray - low) / (high - low), 0, 1)
     scenery = _ramp(level, ((0, SHADOW), (0.29, DARK_GREEN),
                             (0.67, _bgr('#24B82F')), (1, LIME)))
-    person = _ramp(level, ((0, _bgr('#093D2E')), (0.27, _bgr('#137B60')),
-                           (0.67, MINT), (1, AQUA)))
-    # The palette describes the overall lighting, not a flat mask. Preserve
-    # local contrasts, edges, and facial/clothing detail from the source.
+    # Retain scene texture: lime grading should not flatten highlights,
+    # dark surfaces, or the scene's edges.
     detail = gray - cv2.GaussianBlur(gray, (0, 0), 2.2)
     scenery = np.clip(scenery + detail[:, :, None] * 0.47, 0, 255)
-    person = np.clip(person + detail[:, :, None] * 0.62, 0, 255)
-    # Preserve additional subject color micro-contrast without letting warm
-    # skin tones overpower the mint/aqua identity.
-    person = 0.86 * person + 0.14 * src
-    matte = cv2.GaussianBlur(subject_alpha.astype(np.float32) / 255, (5, 5), 0.8)
-    mapped = scenery * (1 - matte[:, :, None]) + person * matte[:, :, None]
-    return np.clip(src + amount * (mapped - src), 0, 255)
+    # Feather just the cutout edge; inside the detected actor, source BGR
+    # pixels are untouched, even at maximum activation intensity.
+    matte = cv2.GaussianBlur(subject_alpha.astype(np.float32) / 255., (5, 5), 0.8)
+    background_grade = src + amount * (scenery - src)
+    return np.clip(background_grade * (1 - matte[:, :, None]) +
+                   src * matte[:, :, None], 0, 255)
 
 
 class FollowCamera:

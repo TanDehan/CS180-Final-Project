@@ -212,8 +212,8 @@ def _render_frames(source, path, times, fps, count, threshold, silent_file, wind
                 pose = local_pose @ basis
                 reanchor = False
             previous_pose, previous_frame = pose, frame
-            # The slow-motion palette is applied AFTER we obtain the subject
-            # mask, allowing equally bright faces and skies to have different hues.
+            # Extract the live subject BEFORE grading: the background turns lime,
+            # but the moving person always retains the original source colors.
             power = 1.0
             if activation:
                 start, end = window
@@ -331,7 +331,9 @@ def _render_frames(source, path, times, fps, count, threshold, silent_file, wind
                     paint_textured_pose(ghost_view, echo.frame, warp, exposed, progress, power * strength)
                     paint_textured_pose(result, echo.frame, warp, exposed, progress, power * strength)
                 viewport = follow.matrix(live_alpha)
-                live_frame = np.uint8(np.clip(graded,0,255))
+                # Final foreground protection must restore the ORIGINAL person,
+                # not the scene grade, over even intersecting green/blue echoes.
+                live_frame = frame
                 annotations = {"mask": extraction, "saved": saved,
                                "echoes": [stored_poses[e.serial][0] for e,*_ in visible]}
             else:
