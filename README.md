@@ -43,7 +43,7 @@ Download Meta’s checkpoint to use either SAM preset:
 
 ```sh
 python -c "from pathlib import Path; Path('models').mkdir(exist_ok=True)"
-curl.exe -fL https://huggingface.co/facebook/sam2.1-hiera-tiny/resolve/main/sam2.1_hiera_tiny.pt -o models/sam2.1_hiera_tiny.pt
+curl -fL https://huggingface.co/facebook/sam2.1-hiera-tiny/resolve/main/sam2.1_hiera_tiny.pt -o models/sam2.1_hiera_tiny.pt
 ```
 
 Use `curl.exe` for the download in PowerShell. CPU renders can take several minutes. Set `TIMEWEAVE_SAM_CHECKPOINT` if the checkpoint is stored elsewhere.

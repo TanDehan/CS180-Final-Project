@@ -147,3 +147,41 @@ def test_superspeed_streak_is_diffuse_colored_and_collapses():
     _, shrunk, collapsed = trail.render(frame.shape, np.eye(3), 1.79, 1.8)
     assert collapsed > .9
     assert shrunk.max() < alpha.max() * .08
+
+
+def test_superspeed_streak_begins_with_first_punch_when_torso_stays_put():
+    from timeweave.effects import SpeedStreak
+    streak = SpeedStreak()
+    h, w = 110, 190
+    frame = np.full((h, w, 3), (120, 135, 150), np.uint8)
+    pose = np.eye(3)
+    def body(arm_height):
+        mask = np.zeros((h, w), np.uint8)
+        mask[22:93, 65:92] = 255
+        cv2.rectangle(mask, (90,arm_height), (144,arm_height+8), 255, -1)
+        return mask
+    before = body(40)
+    after = body(58)  # distinct punching pose, same stationary torso
+    streak.advance(frame, before, pose, 0.0)
+    original, first_alpha, _ = streak.render(frame.shape, pose, 0.0, 2.0)
+    assert np.count_nonzero(first_alpha) == 0  # no history yet
+    streak.advance(frame, after, pose, 0.04)
+    assert streak.limb_segments  # already triggered at the FIRST pose change
+    _, visible, collapsed = streak.render(frame.shape, pose, 0.04, 2.0)
+    assert collapsed == 0
+    assert np.count_nonzero(visible > 0.015) > 50
+
+
+def test_early_streak_survives_person_confirmation_for_same_actor():
+    from timeweave.effects import SpeedStreak
+    streak=SpeedStreak()
+    scene=np.full((90,160,3), 120, np.uint8)
+    early=np.zeros((90,160),np.uint8)
+    early[20:70,40:60]=255
+    streak.advance(scene,early,np.eye(3),0.0)
+    person=early.copy()
+    person[28:60,57:67]=255  # newly detected extended arm
+    assert streak.belongs_to(person,np.eye(3))
+    unrelated=np.zeros_like(early)
+    unrelated[20:70,115:135]=255
+    assert not streak.belongs_to(unrelated,np.eye(3))

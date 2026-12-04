@@ -280,7 +280,10 @@ def _render_frames(source, path, times, fps, count, threshold, silent_file, wind
                 memory.update(mask if (person_locked or used_person) else empty,used_person)
                 if used_person and not person_locked:
                     if trail is not None: trail.clear()
-                    if streak is not None: streak.clear()
+                    if streak is not None and not streak.belongs_to(mask, pose):
+                        # Preserve an early motion streak once the same subject
+                        # is confirmed by person segmentation.
+                        streak.clear()
                     person_locked = True
                 refined += int(used_person)
                 alpha = mask
@@ -337,8 +340,12 @@ def _render_frames(source, path, times, fps, count, threshold, silent_file, wind
             else:
                 # Superspeed keeps the original footage, timing, and subject
                 # colors. It NEVER paints full silhouette snapshots.
-                if confirmed:
-                    streak.advance(frame, capture, pose, t)
+                # Start the superspeed ribbon as soon as motion is detected,
+                # even when person confirmation arrives in a later frame.
+                early = motion_mask if step is not None and motion_mask.any() else empty
+                streak_input = capture if confirmed else early
+                if streak_input.any():
+                    streak.advance(frame, streak_input, pose, t)
                 ribbon, opacity, contraction = streak.render(frame.shape, pose, t, expected_duration)
                 ghost_view = ribbon * opacity[:,:,None]
                 result += opacity[:,:,None] * (ribbon - result)

@@ -19,7 +19,7 @@ def _bgr(hex_color: str) -> np.ndarray:
 
 SHADOW = _bgr('#052716')
 DARK_GREEN = _bgr('#14682E')
-LIME = _bgr('#0bb73f')
+LIME = _bgr('#2DFF3B')
 MINT = _bgr('#3EF5C1')
 AQUA = _bgr('#73FFE6')
 
@@ -34,6 +34,8 @@ STREAK_IDLE_CONTRACT_SECONDS = 0.34
 STREAK_END_LEAD_SECONDS = 0.45
 STREAK_END_CONTRACT_SECONDS = 0.40
 STREAK_ACCELERATION_POWER = 2.0
+# Start a diffuse streak at the first meaningful body or limb movement.
+STREAK_START_DISPLACEMENT_PX = 2.0
 
 
 def _ramp(luma: np.ndarray, stops: tuple) -> np.ndarray:
@@ -62,7 +64,7 @@ def lime_mint_grade(frame: np.ndarray, subject_alpha: np.ndarray, amount: float)
     high = max(low + 35, high)
     level = np.clip((gray - low) / (high - low), 0, 1)
     scenery = _ramp(level, ((0, SHADOW), (0.29, DARK_GREEN),
-                            (0.67, _bgr('#0bb73f')), (1, LIME)))
+                            (0.67, _bgr('#24B82F')), (1, LIME)))
     # Retain scene texture: lime grading should not flatten highlights,
     # dark surfaces, or the scene's edges.
     detail = gray - cv2.GaussianBlur(gray, (0, 0), 2.2)
@@ -129,11 +131,41 @@ class SpeedStreak:
         self.history: deque[StreakPoint] = deque(maxlen=44)
         self.last_motion_at = None
         self.latest = None
+        self.previous_mask = None
+        self.previous_pose = None
+        self.limb_segments = deque(maxlen=44)
 
     def clear(self):
         self.history.clear()
         self.last_motion_at = None
         self.latest = None
+        self.previous_mask = None
+        self.previous_pose = None
+        self.limb_segments.clear()
+
+    def belongs_to(self, mask: np.ndarray, pose: np.ndarray) -> bool:
+        """Whether an early motion seed corresponds to the newly confirmed actor.
+
+        Keep the first frames of a punch when person detection locks on late,
+        but discard an unrelated early-moving object elsewhere in the image.
+        """
+        if self.previous_mask is None or self.previous_pose is None:
+            return False
+        h, w = mask.shape
+        projection = (pose @ np.linalg.inv(self.previous_pose))[:2]
+        prior = cv2.warpAffine(self.previous_mask, projection, (w, h),
+                               flags=cv2.INTER_NEAREST) > 115
+        current = mask > 115
+        a, b = int(prior.sum()), int(current.sum())
+        if min(a,b) < 20:
+            return False
+        if np.count_nonzero(prior & current) / min(a,b) >= 0.08:
+            return True
+        prev_y, prev_x = np.where(prior)
+        curr_y, curr_x = np.where(current)
+        distance = np.hypot(prev_x.mean()-curr_x.mean(), prev_y.mean()-curr_y.mean())
+        body = max(np.ptp(curr_x), np.ptp(curr_y), 12)
+        return distance < body * 0.40
 
     def advance(self, frame: np.ndarray, mask: np.ndarray, pose: np.ndarray, time: float):
         yy, xx = np.where(mask > 115)
@@ -159,16 +191,45 @@ class SpeedStreak:
                 band = mask
             colors.append(cv2.mean(frame, mask=np.uint8(band>100))[:3])
         point=StreakPoint(time,world,float(y1-y0),float(x1-x0),np.asarray(colors,np.float32))
+        # A punch can move an arm significantly while the torso centroid is
+        # nearly stationary. Detect the new/vacated silhouette regions and
+        # seed a directional limb streak at the FIRST distinct pose change.
+        # This path only uses shape changes, never recognizable limb cutouts.
+        clean = np.uint8(mask > 115) * 255
+        if self.previous_mask is not None and self.previous_pose is not None:
+            h, w = clean.shape
+            transform = (pose @ np.linalg.inv(self.previous_pose))[:2]
+            older = cv2.warpAffine(self.previous_mask, transform, (w, h),
+                                   flags=cv2.INTER_NEAREST)
+            kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
+            new_pixels = (clean > 0) & (cv2.dilate(older, kernel) == 0)
+            old_pixels = (older > 0) & (cv2.dilate(clean, kernel) == 0)
+            min_change = max(12, int(np.count_nonzero(clean) * 0.009))
+            if min(np.count_nonzero(new_pixels), np.count_nonzero(old_pixels)) >= min_change:
+                oy, ox = np.where(old_pixels)
+                ny, nx = np.where(new_pixels)
+                start = np.array([float(ox.mean()), float(oy.mean()), 1.])
+                finish = np.array([float(nx.mean()), float(ny.mean()), 1.])
+                if np.linalg.norm(start[:2] - finish[:2]) > max(2.0, (x1-x0)*0.04):
+                    start_world = np.linalg.solve(pose, start)
+                    end_world = np.linalg.solve(pose, finish)
+                    self.limb_segments.append((time, start_world, end_world,
+                                               point.colors.copy(), point.height, point.width))
+                    self.last_motion_at = time
+        self.previous_mask = clean
+        self.previous_pose = pose.copy()
         self.history.append(point)
         self.latest=point
         while self.history and time-self.history[0].time>self.max_age:
             self.history.popleft()
+        while self.limb_segments and time-self.limb_segments[0][0] > self.max_age:
+            self.limb_segments.popleft()
 
     def render(self, shape: tuple, pose: np.ndarray, time: float,
                end_time: float | None = None) -> tuple[np.ndarray, np.ndarray, float]:
         h,w=shape[:2]
         zero=np.zeros((h,w,3),np.float32)
-        if len(self.history)<2:
+        if len(self.history)<2 and not self.limb_segments:
             return zero, np.zeros((h,w),np.float32), 0.
         pts=list(self.history)
         now=pts[-1]
@@ -188,7 +249,9 @@ class SpeedStreak:
             world=now.world+(sample.world-now.world)*contraction
             p=(pose@world)[:2]
             points.append(np.asarray(p,np.float32))
-        if np.max(np.linalg.norm(np.diff(points,axis=0),axis=1))<0.65:
+        body_moving = (len(points) >= 2 and
+                       np.max(np.linalg.norm(np.diff(points, axis=0), axis=1)) >= STREAK_START_DISPLACEMENT_PX)
+        if not body_moving and not self.limb_segments:
             return zero,np.zeros((h,w),np.float32),collapse
         pigment=np.zeros((h,w,3),np.uint8)
         coverage=np.zeros((h,w),np.uint8)
@@ -210,6 +273,24 @@ class SpeedStreak:
                 color=tuple(int(np.clip(x,0,255)) for x in (.5*pts[i-1].colors[zone]+.5*pts[i].colors[zone]))
                 cv2.line(pigment,aa,bb,color,thickness,cv2.LINE_AA)
                 cv2.line(coverage,aa,bb,round(255*light),thickness,cv2.LINE_AA)
+        # Limb motion starts showing immediately (including punches where the
+        # torso barely translates). Blend it into the same diffuse ribbon.
+        for stamp, start, end, colors, body_h, body_w in self.limb_segments:
+            if stamp > time or time-stamp > self.max_age:
+                continue
+            a = (pose @ (now.world + (start-now.world)*contraction))[:2]
+            b = (pose @ (now.world + (end-now.world)*contraction))[:2]
+            if np.linalg.norm(a-b) < 1.0:
+                continue
+            age = np.clip((time-stamp)/self.max_age, 0, 1)
+            thickness = max(5, int(min(body_h*.24, max(body_w*.70, 7))))
+            for zone, offset in enumerate((-0.18, 0, 0.18)):
+                off = body_h * offset
+                aa = (round(float(a[0])), round(float(a[1]+off)))
+                bb = (round(float(b[0])), round(float(b[1]+off)))
+                color = tuple(int(np.clip(v,0,255)) for v in colors[zone])
+                cv2.line(pigment, aa, bb, color, thickness, cv2.LINE_AA)
+                cv2.line(coverage, aa, bb, round(255 * (1-age*.65)), thickness, cv2.LINE_AA)
         # Suppress high-frequency structure of faces, hands and discrete limbs.
         blur=max(5.,min(18.,now.height*.12))
         pigment=cv2.GaussianBlur(pigment,(0,0),blur).astype(np.float32)
