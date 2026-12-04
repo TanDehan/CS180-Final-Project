@@ -102,11 +102,11 @@ class PendingFrame:
         weight = protection[:,:,None].astype(np.float32)/255
         live = self.frame if self.live_frame is None else self.live_frame
         composite = np.uint8(np.clip(self.result + weight*(live-self.result),0,255))
-        # Camera-follow is a display-space effect. Masks, flow and source
-        # inspection remain in unzoomed camera coordinates.
+        # Fixed digital zoom is a display-space effect. Masks, flow and source
+        # inspection remain in original camera coordinates.
         if self.view_matrix is not None:
-            from .effects import follow_frame
-            composite = follow_frame(composite, self.view_matrix)
+            from .effects import crop_frame
+            composite = crop_frame(composite, self.view_matrix)
         writer.send(composite)
         stages.write(self.frame,self.background,self.motion,self.capture,
                      self.ghosts*(1-weight),composite,self.details,protection,self.raw)

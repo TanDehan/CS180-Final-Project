@@ -1,6 +1,6 @@
 # Time Weaving | Motion Story
 
-Time Weaving is a local computer vision project for turning a short video of one moving subject into a motion trail video or a single photograph. The **Motion Trail Video** studio generates **two downloadable MP4 outputs from a single upload**: **Activation** creates a half-speed video with persistent, detailed colored copies of distinct poses, a lime/mint split-toned scene, and a 1.12× subject-follow camera crop; **Superspeed** preserves original colors and playback timing, drawing only one diffused streak along the path that contracts inward at the end. Each result has its own interactive processing breakdown and frame inspector. The **Photo Studio** produces a PNG that combines selected moments and lets you compare them with evenly spaced poses.
+Time Weaving is a local computer vision project for turning a short video of one moving subject into a motion trail video or a single photograph. The **Motion Trail Video** studio generates **two downloadable MP4 outputs from a single upload**: **Activation** creates a half-speed video with persistent, detailed colored copies of distinct poses, a lime-graded scene with the live subject in original colors, and a fixed 1.12× center-frame digital crop (no camera tracking); **Superspeed** preserves original colors and playback timing, drawing only one diffused streak along the path that contracts inward at the end. Each result has its own interactive processing breakdown and frame inspector. The **Photo Studio** produces a PNG that combines selected moments and lets you compare them with evenly spaced poses.
 
 ## Quick start
 
@@ -43,7 +43,7 @@ Download Meta’s checkpoint to use either SAM preset:
 
 ```sh
 python -c "from pathlib import Path; Path('models').mkdir(exist_ok=True)"
-curl -fL https://huggingface.co/facebook/sam2.1-hiera-tiny/resolve/main/sam2.1_hiera_tiny.pt -o models/sam2.1_hiera_tiny.pt
+curl.exe -fL https://huggingface.co/facebook/sam2.1-hiera-tiny/resolve/main/sam2.1_hiera_tiny.pt -o models/sam2.1_hiera_tiny.pt
 ```
 
 Use `curl.exe` for the download in PowerShell. CPU renders can take several minutes. Set `TIMEWEAVE_SAM_CHECKPOINT` if the checkpoint is stored elsewhere.
@@ -52,15 +52,17 @@ Use `curl.exe` for the download in PowerShell. CPU renders can take several minu
 
 1. Upload an original video or choose **Use sample runner**. Select **Trail subject**, **Extraction model**, and the pose-sampling detail level (2–16).
 2. Press **Generate both videos**. The server produces **two independent results from the same original upload**, not two variations of a retimed output:
-   - **Activation (`activation.mp4`):** the middle section slows to half speed; lime/mint grading separates background and live subject. Detailed, tinted afterimages persist throughout activation, and a 1.12× virtual camera follows the subject.
+   - **Activation (`activation.mp4`):** the middle section slows to half speed; lime grading changes the scenery while preserving the live subject’s original skin and clothing colors. Detailed, tinted afterimages persist throughout activation, and a fixed 1.12× center-frame crop slightly enlarges the scene without panning.
    - **Superspeed (`superspeed.mp4`):** the original frame timing, natural scene colors, and original audio (when present) are retained. Only **one soft, directional streak** made from the subject's original colors is drawn along the path, with no identifiable copied faces, hands, or limbs. The streak accelerates inward and contracts at the end. **No slow motion or camera-follow zoom.**
 3. The page shows **two players and two separate Download MP4 buttons**, plus a frame-inspection button for each result. The server terminal announces rendering stages **1/2** and **2/2**. Processing of the two versions is sequential; choosing SAM means its model is run once per output, which can be slow on a CPU.
+
+**Live-subject color:** Activation grades the **background**, not the moving subject. The person is composited in their natural source-frame colors (skin, clothing, and shading) above the green-to-blue afterimages. Foreground-mask accuracy affects how cleanly this separation works.
 
 **Speed note:** Activation's FFmpeg interpolation now defaults to the fast `blend` method, rather than CPU-intensive motion-compensated `mci`. If higher-quality optical-flow interpolation is worth the additional computation, set `TIMEWEAVE_INTERPOLATION=mci` before launching. Use `TIMEWEAVE_INTERPOLATION=dup` for the fastest, less-smooth frame duplication. A CUDA-enabled PyTorch install accelerates SAM, but does not accelerate this FFmpeg filter.
 
 The renderer estimates camera motion using Lucas–Kanade feature tracking and a RANSAC similarity transform. A pixel-wise median of aligned frames estimates the background. Strong and weak motion thresholds locate the subject, while a brightness and color comparison suppresses likely shadows. The selected extraction method refines the cutout.
 
-In Activation, the renderer captures a distinct pose only when sufficient shape/position changes have occurred and enough time has passed, retaining original RGB textures and their own green-to-blue tint. It keeps saved poses visible throughout the active window, and fades their overall appearance with the activation window; early pictures are not expired by age. The activation look is composited before restoring a separately mint-graded live subject, then the final composite is cropped around a smoothed tracked center. A slight zoom cannot reveal scenery beyond the source frame, so the missing margins are edge-extended when the actor reaches an edge. In Superspeed, the renderer uses moving-subject color samples to draw and blur a single world-aligned ribbon; it never uses distinct full-body pose silhouettes. At the end, the ribbon contracts toward the live subject while the underlying footage remains unchanged. A peak afterimage count is only relevant to Activation.
+In Activation, the renderer captures a distinct pose only when sufficient shape/position changes have occurred and enough time has passed, retaining original RGB textures and their own green-to-blue tint. It keeps saved poses visible throughout the active window, and fades their overall appearance with the activation window; early pictures are not expired by age. The activation scene grade is composited before restoring the ungraded, original-color live subject above the tinted afterimages, then the final composite receives a **fixed 1.12× digital crop around the frame center**. It enlarges only actual pixels from the source; there is **no subject-follow camera movement**, no dynamically recentered crop, and no stretched border content. Set `ACTIVATION_ZOOM = 1.0` in `timeweave/effects.py` to disable even the fixed zoom. Superspeed keeps the original framing. In Superspeed, the renderer uses moving-subject color samples to draw and blur a single world-aligned ribbon; it never uses distinct full-body pose silhouettes. At the end, the ribbon contracts toward the live subject while the underlying footage remains unchanged. A peak afterimage count is only relevant to Activation.
 
 ### Output files and API
 
@@ -68,7 +70,7 @@ Under `outputs/<job_id>/`, the two video files are `activation.mp4` and `supersp
 
 ### Inspect the render
 
-- **How your motion trail was made** shows six synchronized stages from the rendered upload. Scrub the shared timeline to compare the source frame, aligned background, motion mask, subject cutout, afterimages, and final composite. Expand a method note to see how that stage works. The cutout note describes the extraction method used and the status of the displayed frame. The final composite stage shows the follow-camera crop only in Activation; extraction stages remain in original image coordinates.
+- **How your motion trail was made** shows six synchronized stages from the rendered upload. Scrub the shared timeline to compare the source frame, aligned background, motion mask, subject cutout, afterimages, and final composite. Expand a method note to see how that stage works. The cutout note describes the extraction method used and the status of the displayed frame. The final composite stage shows the fixed center crop only in Activation; extraction stages remain in original image coordinates.
 - **Inspect this frame** opens the detailed nine-stage inspector at the current preview time. It includes the person probability or SAM mask, live protection mask, and protection overlay. Zoom in or select an afterimage timestamp to inspect the pose that produced it. Both views use the output timeline, including half-speed sections.
 
 ## Photo Studio
@@ -125,3 +127,13 @@ For API clients, `POST /api/process` accepts an upload and `POST /api/demo` rend
 - The video pipeline adapts classical camera alignment, shadow suppression, graph-cut refinement, and guided filtering. [OpenCV motion estimation](https://docs.opencv.org/4.x/d4/d2c/group__videostab__motion.html) · [Shadow suppression](https://vast.uccs.edu/~tboult/frame/horprasert/) · [GrabCut](https://www.microsoft.com/en-us/research/publication/grabcut-interactive-foreground-extraction-using-iterated-graph-cuts/) · [Guided image filtering](https://people.csail.mit.edu/kaiming/publications/eccv10guidedfilter.pdf)
 - The optional SAM path uses Meta’s video predictor. Robust Video Matting is related work on using temporal information to improve foreground extraction. [SAM 2](https://github.com/facebookresearch/sam2#video-prediction) · [Robust Video Matting](https://openaccess.thecvf.com/content/WACV2022/html/Lin_Robust_High-Resolution_Video_Matting_With_Temporal_Guidance_WACV_2022_paper.html)
 - Project materials for the course are available in the [proposal](docs/PROPOSAL.md), [report draft](docs/REPORT_DRAFT.md), and [presentation outline](docs/PRESENTATION_OUTLINE.md).
+
+## Adjust the video effect yourself
+
+- **Superspeed streak contraction speed:** open `timeweave/effects.py` and change `STREAK_IDLE_CONTRACT_SECONDS = 0.34` (contraction after motion stops) and `STREAK_END_CONTRACT_SECONDS = 0.40` (contraction at the end of the clip). Smaller values mean a faster pull-in. `STREAK_IDLE_HOLD_SECONDS = 0.16` is the wait after movement stops; `STREAK_END_LEAD_SECONDS = 0.45` is how early the end contraction starts. `STREAK_ACCELERATION_POWER = 2.0` changes the ease/acceleration shape, not the underlying clip speed. `SpeedStreak(max_age=1.0)` controls streak history length. **Superspeed itself plays at the source's normal speed** (see `process_dual_trail_video()` in `timeweave/video.py`).
+- **Slow-motion playback speed:** `timeweave/activation.py`, inside `retime()`. It is currently fixed at **0.5×**: interpolated video frames and `select`/`setpts` keep the middle portion at half speed, while `atempo=0.5` slows audio. This is a coordinated retiming algorithm; changing only `atempo` would desynchronize audio/video.
+- **Lime/green scenery color:** `timeweave/effects.py`, at `SHADOW = _bgr('#052716')`, `DARK_GREEN = _bgr('#14682E')`, and `LIME = _bgr('#2DFF3B')`. A midtone green stop is inside `lime_mint_grade()` (`_bgr('#24B82F')`). Change these hex anchors to adjust the activation **background**. The live subject retains original colors.
+- **Green-to-blue afterimage colors:** `timeweave/video.py`, `GREEN_HUE = 120` and `BLUE_HUE = 240`, used by `trail_color()`. These are OpenCV HSV hues expressed in *degrees*, because the conversion uses floating-point HSV. Smaller/larger values adjust afterimage hue, separately from the background. `0.46 * original + 0.54 * tinted` in `paint_textured_pose()` controls color tint strength.
+- **Static zoom amount:** `timeweave/effects.py`, `ACTIVATION_ZOOM = 1.12`. Use `1.0` for no zoom; it never tracks the subject.
+
+Restart `python run.py` after changing these settings and re-render: previous MP4 files do not update automatically.

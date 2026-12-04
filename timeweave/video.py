@@ -2,7 +2,7 @@
 from .continuity import FramePair, PendingFrame
 from .inspection import StageRecorder
 from .echo import EchoTrail
-from .effects import FollowCamera, SpeedStreak, lime_mint_grade
+from .effects import ACTIVATION_ZOOM, FixedZoom, SpeedStreak, lime_mint_grade
 from .matting import MatteMemory, refine_cutout
 from .person import PersonMatte, connected_live_alpha
 from .sam import SAM_RESOLUTIONS, SamTracker
@@ -132,7 +132,7 @@ def _render_frames(source, path, times, fps, count, threshold, silent_file, wind
     trail = EchoTrail(count, persistent=True,
                      min_interval=span / max(8, min(24, 2*count))) if activation else None
     streak = SpeedStreak() if not activation else None
-    follow = FollowCamera(width, height, 1.12) if activation else None
+    fixed_zoom = FixedZoom(width, height, ACTIVATION_ZOOM).matrix() if activation else None
     matte = PersonMatte() if sam is None or people_only else None
     memory = MatteMemory()
     if people_only and matte.model is None:
@@ -194,8 +194,6 @@ def _render_frames(source, path, times, fps, count, threshold, silent_file, wind
                     trail.clear()
                 if streak is not None:
                     streak.clear()
-                if follow is not None:
-                    follow.reset()
                 memory.reset()
                 center_world = None
                 previous_pose = basis = np.eye(3)
@@ -330,7 +328,7 @@ def _render_frames(source, path, times, fps, count, threshold, silent_file, wind
                     _, progress = stored_poses[echo.serial]
                     paint_textured_pose(ghost_view, echo.frame, warp, exposed, progress, power * strength)
                     paint_textured_pose(result, echo.frame, warp, exposed, progress, power * strength)
-                viewport = follow.matrix(live_alpha)
+                viewport = fixed_zoom  # fixed center crop; no subject-follow panning
                 # Final foreground protection must restore the ORIGINAL person,
                 # not the scene grade, over even intersecting green/blue echoes.
                 live_frame = frame

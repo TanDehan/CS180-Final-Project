@@ -1,44 +1,104 @@
-"""Regression tests for the two separate video effects and follow-camera."""
+"""Regression tests for the two video effects and fixed digital zoom."""
 import cv2
 import numpy as np
 
-from timeweave.effects import FollowCamera, SpeedStreak, lime_mint_grade
+from timeweave.effects import FixedZoom, SpeedStreak, crop_frame, lime_mint_grade
 from timeweave.echo import EchoTrail
 from timeweave.video import paint_textured_pose
 
 
-def test_lime_background_mint_live_subject_at_equal_input_brightness():
-    # Both areas begin with equal brightness; the mask alone must give the
-    # subject a mint/aqua identity and the background a bright lime identity.
+def test_lime_background_keeps_original_live_subject_colors_and_texture():
+    # The actor's bright skin and colored clothes must stay EXACTLY as in
+    # the source, even when the background is independently graded to lime.
     frame = np.full((90, 120, 3), 215, np.uint8)
-    frame[:, ::5] = 190  # retain subtle texture in both regions
+    frame[:, ::5] = 190  # subtle texture in both regions
+    frame[12:78, 65:112] = (45, 80, 235)  # warm colored outfit, OpenCV BGR
+    frame[18:38, 75:96] = (125, 180, 220)  # bright skin-tone patch
+    frame[24:31, 80:93] = (20, 40, 65)  # dark facial details
     matte = np.zeros((90, 120), np.uint8)
     matte[12:78, 65:112] = 255
-    original = lime_mint_grade(frame, matte, 0)
-    np.testing.assert_allclose(original, frame)
+    np.testing.assert_allclose(lime_mint_grade(frame, matte, 0), frame)
     graded = lime_mint_grade(frame, matte, 1).astype(np.uint8)
     scenery = graded[40, 24].astype(int)
-    person = graded[40, 94].astype(int)
-    assert scenery[1] > scenery[0] and scenery[1] > scenery[2]  # lime BGR
-    assert person[0] > scenery[0] + 30    # mint has stronger blue/cyan
-    assert person[1] > 130 and person[0] > 100
-    assert np.linalg.norm(graded[40, 94].astype(float)-graded[40, 95]) > 10
+    assert scenery[1] > scenery[0] and scenery[1] > scenery[2]  # lime in BGR
+    for y,x in ((40, 90), (22, 81), (27, 84)):
+        np.testing.assert_allclose(graded[y,x], frame[y,x], atol=1)
+    assert np.linalg.norm(graded[40,24].astype(float)-frame[40,24]) > 40
     half = lime_mint_grade(frame, matte, 0.5)
     assert np.mean(abs(half - frame)) < np.mean(abs(graded.astype(np.float32) - frame))
 
 
-def test_follow_camera_centers_subject_even_at_edge():
-    follow = FollowCamera(320, 180, zoom=1.12)
-    matte = np.zeros((180, 320), np.uint8)
-    matte[65:125, 55:85] = 255
-    A = follow.matrix(matte)
-    center = A @ np.array([69.5, 94.5, 1])
-    np.testing.assert_allclose(center, [160, 90], atol=2)
-    next_matte = np.zeros_like(matte)
-    next_matte[65:125, 185:215] = 255
-    B = follow.matrix(next_matte)
-    assert A[0, 2] > B[0, 2]  # camera pans with actor
-    assert np.isclose(A[0, 0], 1.12) and np.isclose(B[0, 0], 1.12)
+def test_live_subject_restored_in_original_colors_over_colored_afterimages():
+    from timeweave.continuity import PendingFrame
+
+    frame = np.full((70, 120, 3), 190, np.uint8)
+    frame[20:60, 45:85] = (30, 95, 230)  # red shirt, BGR
+    frame[25:35, 55:70] = (130, 180, 215)  # face
+    mask = np.zeros(frame.shape[:2], np.uint8)
+    mask[20:60, 45:85] = 255
+    graded = lime_mint_grade(frame, mask, 1)
+    # Pretend an old cyan afterimage crosses the active subject.
+    echo = np.zeros_like(graded)
+    echo[20:60, 30:100] = (225, 220, 60)
+    composed = graded.copy()
+    composed[20:60, 30:100] = 0.8 * echo[20:60, 30:100] + 0.2 * composed[20:60, 30:100]
+    pending = PendingFrame(frame, frame, mask, mask, mask, None, echo,
+                           composed, {}, live_frame=frame)
+    class Writer:
+        def send(self, output):
+            self.output = output
+    class Stages:
+        def write(self, *args):
+            pass
+    writer = Writer()
+    pending.write(writer, Stages(), None)
+    np.testing.assert_array_equal(writer.output[28, 62], frame[28, 62])
+    np.testing.assert_array_equal(writer.output[45, 62], frame[45, 62])
+    # The trail remains colored outside the subject's outline.
+    assert np.linalg.norm(writer.output[40, 36].astype(float) - frame[40, 36]) > 25
+
+
+def test_fixed_zoom_is_centered_and_does_not_follow_subject():
+    camera = FixedZoom(320, 180, zoom=1.12)
+    A = camera.matrix()
+    # Even when the person moves, there is no mask input and no tracking state.
+    B = camera.matrix()
+    np.testing.assert_array_equal(A, B)
+    center = A @ np.array([160., 90., 1.])
+    np.testing.assert_allclose(center, [160, 90], atol=1e-5)
+    assert np.isclose(A[0, 0], 1.12)
+    # A known off-center subject stays off-center; the camera does NOT pan.
+    off_center = A @ np.array([255., 90., 1.])
+    assert off_center[0] > 250
+
+
+def test_fixed_digital_zoom_uses_real_pixels_no_repeated_border():
+    h, w = 180, 320
+    frame = np.zeros((h, w, 3), np.uint8)
+    frame[:, :, 0] = np.arange(w, dtype=np.uint16)[None, :] % 256
+    frame[:, :, 1] = np.arange(h, dtype=np.uint8)[:, None]
+    frame[:, :, 2] = 128
+    matrix = FixedZoom(w, h, zoom=1.12).matrix()
+    zoom = float(matrix[0, 0])
+    left = (0 - float(matrix[0, 2])) / zoom
+    right = (w - float(matrix[0, 2])) / zoom
+    top = (0 - float(matrix[1, 2])) / zoom
+    bottom = (h - float(matrix[1, 2])) / zoom
+    assert -1e-4 <= left < right <= w + 1e-4
+    assert -1e-4 <= top < bottom <= h + 1e-4
+    output = crop_frame(frame, matrix)
+    assert output.shape == frame.shape
+    assert len(np.unique(output[90, :30, 0])) > 15
+    assert len(np.unique(output[90, -30:, 0])) > 15
+    assert np.ptp(output[:, 160, 1]) > 100
+
+
+def test_fixed_zoom_one_is_identity_and_rejects_zoom_out():
+    import pytest
+    frame = np.arange(90 * 160 * 3, dtype=np.uint32).reshape(90, 160, 3).astype(np.uint8)
+    np.testing.assert_array_equal(crop_frame(frame, FixedZoom(160, 90, 1.0).matrix()), frame)
+    with pytest.raises(ValueError, match='at least 1x'):
+        FixedZoom(320, 180, zoom=0.95)
 
 
 def test_persistent_echo_retains_old_captures_and_adds_multiple_poses():

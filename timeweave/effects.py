@@ -1,6 +1,6 @@
 """Visual treatments used by the two intentionally distinct video modes.
 
-Activation: adaptive lime scenery / ORIGINAL-COLOR live subject and a following crop.
+Activation: adaptive lime scenery / ORIGINAL-COLOR live subject and a fixed crop.
 Superspeed: one diffuse, original-color motion ribbon (never silhouette copies).
 Both operate on CPU with OpenCV and on the existing 640px working frames.
 """
@@ -19,9 +19,21 @@ def _bgr(hex_color: str) -> np.ndarray:
 
 SHADOW = _bgr('#052716')
 DARK_GREEN = _bgr('#14682E')
-LIME = _bgr('#2DFF3B')
+LIME = _bgr('#0bb73f')
 MINT = _bgr('#3EF5C1')
 AQUA = _bgr('#73FFE6')
+
+# Display-only digital zoom. It is fixed at the FRAME center; no subject tracking.
+# Set to 1.0 to remove the activation zoom entirely.
+ACTIVATION_ZOOM = 1.12
+
+# Superspeed streak retraction timing (seconds) and acceleration shape.
+# Smaller contraction durations -> a quicker final pull-in.
+STREAK_IDLE_HOLD_SECONDS = 0.16
+STREAK_IDLE_CONTRACT_SECONDS = 0.34
+STREAK_END_LEAD_SECONDS = 0.45
+STREAK_END_CONTRACT_SECONDS = 0.40
+STREAK_ACCELERATION_POWER = 2.0
 
 
 def _ramp(luma: np.ndarray, stops: tuple) -> np.ndarray:
@@ -50,7 +62,7 @@ def lime_mint_grade(frame: np.ndarray, subject_alpha: np.ndarray, amount: float)
     high = max(low + 35, high)
     level = np.clip((gray - low) / (high - low), 0, 1)
     scenery = _ramp(level, ((0, SHADOW), (0.29, DARK_GREEN),
-                            (0.67, _bgr('#24B82F')), (1, LIME)))
+                            (0.67, _bgr('#0bb73f')), (1, LIME)))
     # Retain scene texture: lime grading should not flatten highlights,
     # dark surfaces, or the scene's edges.
     detail = gray - cv2.GaussianBlur(gray, (0, 0), 2.2)
@@ -63,38 +75,37 @@ def lime_mint_grade(frame: np.ndarray, subject_alpha: np.ndarray, amount: float)
                    src * matte[:, :, None], 0, 255)
 
 
-class FollowCamera:
-    """Subtle stabilized zoom; applied to the completed activation frame only."""
-    def __init__(self, width: int, height: int, zoom: float = 1.12):
-        self.w, self.h = width, height
-        self.zoom = zoom
-        self.center = None
+class FixedZoom:
+    """A constant, center-of-frame digital crop for activation output.
 
-    def reset(self):
-        self.center = None
+    No subject coordinates, masks, or temporal state are consulted. The entire
+    crop stays within the source image, so there are no stretched borders.
+    """
+    def __init__(self, width: int, height: int, zoom: float = ACTIVATION_ZOOM):
+        if zoom < 1:
+            raise ValueError("Digital zoom must be at least 1x")
+        self.w, self.h, self.zoom = width, height, float(zoom)
 
-    def matrix(self, alpha: np.ndarray) -> np.ndarray:
-        ys, xs = np.where(alpha > 100)
-        if xs.size > 80:
-            measured = np.array([np.median(xs), np.median(ys)], np.float64)
-            if self.center is None:
-                self.center = measured
-            else:
-                # Smooth abrupt matte fluctuations, not merely frame timing.
-                self.center += 0.16 * (measured - self.center)
-        if self.center is None:
-            self.center = np.array([self.w / 2, self.h / 2], np.float64)
-        # Center the tracked actor even after it moves beyond the narrow range
-        # allowed by a normal 1.12x crop. Areas beyond the recorded view are
-        # edge-extended during rendering: footage cannot reveal unseen pixels.
-        cx, cy = self.center
-        return np.float32([[self.zoom, 0, self.w / 2 - self.zoom * cx],
-                           [0, self.zoom, self.h / 2 - self.zoom * cy]])
+    def matrix(self) -> np.ndarray:
+        """Return the same transform for every frame (no panning/tracking)."""
+        return np.float32([[self.zoom, 0, (1-self.zoom) * self.w / 2],
+                           [0, self.zoom, (1-self.zoom) * self.h / 2]])
 
 
-def follow_frame(frame: np.ndarray, matrix: np.ndarray) -> np.ndarray:
-    return cv2.warpAffine(frame, matrix, (frame.shape[1], frame.shape[0]),
-                          flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+def crop_frame(frame: np.ndarray, matrix: np.ndarray) -> np.ndarray:
+    """Enlarge only a real source crop; do not pad or stretch nonexistent edges."""
+    h, w = frame.shape[:2]
+    zoom = float(matrix[0, 0])
+    if zoom < 1:
+        raise ValueError("Digital zoom must be at least 1x")
+    crop_w = int(np.clip(round(w / zoom), 1, w))
+    crop_h = int(np.clip(round(h / zoom), 1, h))
+    cx = (w / 2 - float(matrix[0, 2])) / zoom
+    cy = (h / 2 - float(matrix[1, 2])) / zoom
+    x0 = int(np.clip(round(cx - crop_w / 2), 0, w - crop_w))
+    y0 = int(np.clip(round(cy - crop_h / 2), 0, h - crop_h))
+    crop = frame[y0:y0 + crop_h, x0:x0 + crop_w]
+    return cv2.resize(crop, (w, h), interpolation=cv2.INTER_LINEAR)
 
 
 @dataclass
@@ -166,11 +177,11 @@ class SpeedStreak:
         idle=max(0.,time-self.last_motion_at)
         # Collapse accelerates when the actor finishes moving; also ensure the
         # effect retracts by the end of a clip rather than abruptly cutting.
-        idle_phase=np.clip((idle-0.16)/0.34,0,1)
+        idle_phase=np.clip((idle-STREAK_IDLE_HOLD_SECONDS)/STREAK_IDLE_CONTRACT_SECONDS,0,1)
         # Finish contraction slightly before the last displayed frame.
-        end_phase=(np.clip((time-(end_time-0.45))/0.40,0,1)
+        end_phase=(np.clip((time-(end_time-STREAK_END_LEAD_SECONDS))/STREAK_END_CONTRACT_SECONDS,0,1)
                    if end_time is not None else 0.)
-        collapse=max(idle_phase**2, end_phase**2)
+        collapse=max(idle_phase**STREAK_ACCELERATION_POWER, end_phase**STREAK_ACCELERATION_POWER)
         contraction=(1-collapse)
         points=[]
         for sample in pts:
