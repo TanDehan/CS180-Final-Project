@@ -6,10 +6,28 @@
 </head>
 <body><main class="wrap">
 <header class="topbar"><strong class="wordmark">Time Weaving</strong><a class="secondary-btn" href="/web/index.html">Photo studio</a></header>
-<section class="hero"><h1>Motion <em>trail video.</em></h1><p>Upload once and download two separate videos. <strong>Activation</strong> slows the action with detailed, colored afterimages and a lime background and an original-color live subject. <strong>Superspeed</strong> stays at normal speed and original colors, showing only a single soft streak. A steady shot or gentle pan works best.</p></section>
+<section class="hero"><h1>Motion <em>trail video.</em></h1><p>Upload once and download two separate videos. <strong>Activation</strong> keeps the original speed with detailed, colored afterimages, a lime-green background, and an original-color live subject. <strong>Superspeed</strong> stays at normal speed and original colors, showing only a single soft streak. A steady shot or gentle pan works best.</p></section>
 <div class="studio-grid"><form class="panel" id="controls"><fieldset id="inputs" style="border:0;padding:0;margin:0">
 <label class="section-label" for="source">Source video</label><input style="margin:16px 0;max-width:100%" id="source" type="file" accept="video/*">
 <button type="button" class="demo-btn" id="sample">Use sample runner</button>
+<div class="subject-picker" id="subjectPicker" hidden>
+  <label class="control-label" for="sourcePreview">Choose the exact person to create the trail</label>
+  <p class="inspect-note">Scrub to a clear frame where the intended person is visible. Click <strong>Draw selection box</strong>, then drag a rectangle around ONLY that person. You can preview the detected subject before rendering.</p>
+  <div class="subject-pick-video" id="subjectPickVideo">
+    <video id="sourcePreview" controls playsinline preload="auto" muted></video>
+    <img id="sourceStill" hidden alt="Selected frame from uploaded video">
+    <canvas id="subjectCanvas" hidden aria-label="Drag a box around the intended person"></canvas>
+  </div>
+  <div class="subject-pick-actions">
+    <button type="button" class="secondary-btn" id="loadFrames">Browse extracted frames (MOV fallback)</button>
+    <button type="button" class="secondary-btn" id="drawSubject">Draw selection box</button>
+    <button type="button" class="secondary-btn" id="verifySubject" disabled>Preview selected subject</button>
+    <button type="button" class="secondary-btn" id="clearSubject">Clear selection</button>
+  </div>
+  <div id="sourceFrameChoices" class="source-frame-choices" hidden></div>
+  <p class="inspect-note" id="subjectPickStatus" aria-live="polite">No subject selected. The system will choose automatically.</p>
+  <img id="subjectMaskPreview" class="subject-mask-preview" alt="Preview with selected subject highlighted" hidden>
+</div>
 <label class="control-label" for="count" id="countTitle">Pose detail <output id="countLabel">8</output></label>
 <input class="range" type="range" id="count" min="2" max="16" value="8">
 <p class="inspect-note" id="modeHelp">Both videos are generated from one upload. Pose detail controls the number of afterimages in Activation; Superspeed uses one blurred ribbon instead of individual copies.</p>
@@ -21,8 +39,8 @@
 <p class="status" id="status" aria-live="polite">Choose a clip or load the sample runner.</p></form>
 <section class="panel"><h2>Two video outputs</h2>
 <div class="video-output">
-<h3>1. Slow-motion activation</h3>
-<p class="inspect-note">Persistent textured afterimages, lime background grading with natural live-subject colors and a subtle, fixed 1.12× center-frame digital zoom (no camera tracking).</p>
+<h3>1. Green activation (normal speed)</h3>
+<p class="inspect-note">Normal-speed footage with persistent textured afterimages, lime background grading, natural live-subject colors and a fixed 1.12× center-frame digital zoom (no camera tracking).</p>
 <video style="width:100%;background:#0b1417" controls playsinline id="preview"></video>
 <p class="output-actions"><a hidden class="download-btn" id="download" download="time_weaving_activation.mp4">Download activation MP4</a> <button hidden type="button" class="secondary-btn" id="inspectHere">Inspect activation frame</button></p>
 </div>

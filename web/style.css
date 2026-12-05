@@ -97,3 +97,28 @@
 .video-output h3 { font-size: 15px; margin-bottom: 9px; color: #e8f7eb; }
 .video-output video { display: block; margin-top: 14px; border-radius: 6px; aspect-ratio: 16 / 9; object-fit: contain; }
 .output-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; margin: 17px 0 3px; }
+
+/* Manual target selection: precise paused-frame canvas, not clicks on video controls. */
+.subject-picker { margin: 16px 0 20px; border: 1px solid #36554a; border-radius: 7px; padding: 12px; background: #10221f; }
+.subject-picker .inspect-note { font-size: 12px; }
+.subject-pick-video { position: relative; }
+.subject-pick-video video { width: 100%; height: auto; display: block; border-radius: 4px; background: #070d10; cursor: crosshair; }
+.subject-pin { position: absolute; width: 24px; height: 24px; transform: translate(-50%,-50%); pointer-events:none; border:3px solid #d9ff57; border-radius:50%; box-shadow:0 0 0 2px #0a201d, 0 0 9px #000; }
+.subject-pin::after { content:""; position:absolute;left:7px;top:7px;width:4px;height:4px;background:#d9ff57;border-radius:50%; }
+
+.subject-pick-video canvas { position:absolute; inset:0; width:100%; height:100%; border-radius:4px; touch-action:none; cursor:crosshair; }
+.subject-pick-actions { display:flex; gap:8px; flex-wrap:wrap; margin-top:10px; }
+.subject-pick-actions button { font-size:12px; }
+.subject-mask-preview { display:block; max-width:100%; max-height:320px; margin-top:12px; border-radius:5px; border:1px solid #36554a; }
+.subject-mask-preview[hidden] { display:none; }
+
+.subject-pick-video > img { width:100%; height:auto; display:block; border-radius:4px; background:#070d10; }
+.subject-pick-video > img[hidden] { display:none; }
+.source-frame-choices { display:flex; gap:6px; overflow-x:auto; margin-top:10px; padding-bottom:5px; }
+.source-frame-choices[hidden] { display:none; }
+.source-frame-choices button { flex:0 0 92px; min-width:0; padding:4px; border:2px solid #304b42; border-radius:5px; background:#112720; color:#d6f1df; cursor:pointer; }
+.source-frame-choices button.selected { border-color:#3ef5c1; }
+.source-frame-choices img { width:100%; display:block; border-radius:2px; }
+.source-frame-choices span { font-size:11px; }
+
+.subject-pick-video video[hidden], .subject-pick-video canvas[hidden] { display:none; }

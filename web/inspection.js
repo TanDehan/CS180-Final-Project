@@ -3,7 +3,7 @@ const openInspection = (() => {
     const el = id => document.getElementById(id);
     const video = el('stageVideo');
     const steps = [
-        ['Source', 'The working frame entering extraction. With activation enabled, this follows the half-speed output timeline.'],
+        ['Source', 'The original-speed frame entering extraction. Both activation and superspeed retain the source timeline.'],
         ['Background', 'The estimated background aligned to this frame. Black areas can indicate missing coverage or failed alignment.'],
         ['Motion mask', 'Strong changes seed the motion mask. Connected weaker changes can recover limbs. Check for missing feet, shadows, or pavement here.'],
         ['Subject cutout', 'The cutout eligible for capture on this frame. The composite can still protect the live subject using neighboring frames when capture is withheld.'],

@@ -46,10 +46,8 @@ const openVideoFlow = (() => {
         frames.hidden = true;
         source.textContent = sourceName;
         source.hidden = false;
-        sourceMethod.textContent = result.activation_window ? 'FFmpeg interpolation' : 'OpenCV decoding';
-        sourceDetails.textContent = result.activation_window
-            ? 'FFmpeg blends neighboring source frames to create intermediate frames for the half-speed section (or uses the interpolation mode configured on the server). OpenCV then reads the retimed frames for processing.'
-            : 'OpenCV decodes the video and samples frames at the output frame rate, capped at 30 fps. Wide clips are resized to a working width of 640 pixels.';
+        sourceMethod.textContent = 'OpenCV decoding';
+        sourceDetails.textContent = 'OpenCV decodes the original video at its normal playback speed, sampling up to 30 frames per second. Activation applies its green grade and afterimages without retiming frames or audio; superspeed adds a soft streak. Wide clips are resized to a working width of 640 pixels.';
 
         samSource.hidden = !result.sam_resolution;
         if (result.sam_resolution) {

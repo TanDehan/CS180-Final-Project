@@ -89,8 +89,12 @@ class CameraPath:
         return ordered[median_index, rows, cols], (support >= 3).astype(np.uint8)
 
 
-def subject_mask(frame, background, valid, threshold, previous_center=None):
-    """Identify one coherent moving component; suppress near-proportional darkening."""
+def subject_mask(frame, background, valid, threshold, previous_center=None, *, select_center=None, select_box=None, strict=False):
+    """Identify one motion component, optionally pinned to a chosen person.
+
+    select_center uses image pixel coordinates; strict=True never falls back to
+    the largest component when the chosen subject cannot be located.
+    """
     fg = frame.astype(np.float32)
     bg = background.astype(np.float32)
     brightness = (fg * bg).sum(axis=2) / np.maximum(1, (bg * bg).sum(axis=2))
@@ -116,14 +120,62 @@ def subject_mask(frame, background, valid, threshold, previous_center=None):
                                 & (stats[1:, -1] <= pixels.size * 0.4)) + 1
     seeds = np.bincount(labels[strong].ravel(), minlength=len(stats))
     candidates = candidates[seeds[candidates] >= np.maximum(6, stats[candidates,-1]*0.04)]
-    if previous_center is not None and len(candidates):
-        distance = np.linalg.norm(centers[candidates] - previous_center, axis=1)
-        candidates = candidates[distance < 0.18 * np.hypot(w, h)]
-    if not len(candidates):
-        return np.zeros_like(pixels), None
-    scores = stats[candidates, -1].astype(float)
-    if previous_center is not None:
-        offsets = (centers[candidates] - previous_center) / (0.06 * np.hypot(w, h))
-        scores /= 1 + (offsets ** 2).sum(axis=1)
+    if select_box is not None and len(candidates):
+        x0,y0,x1,y1=np.asarray(select_box,float)
+        h0,w0=labels.shape
+        x0,y0=max(0,int(x0)),max(0,int(y0))
+        x1,y1=min(w0,int(np.ceil(x1))),min(h0,int(np.ceil(y1)))
+        if x1 <= x0 or y1 <= y0:
+            return np.zeros_like(pixels), None
+        roi_labels=labels[y0:y1,x0:x1]
+        inside_counts=np.bincount(roi_labels.ravel(),minlength=len(stats))
+        keep=(inside_counts[candidates] >= np.maximum(6, 0.20*stats[candidates,-1]))
+        candidates=candidates[keep]
+        if not len(candidates):
+            return np.zeros_like(pixels), None
+    if select_center is not None and len(candidates):
+        # Explicit selection is an identity constraint, not a soft suggestion.
+        # Suppress other moving people rather than switching to the largest.
+        point = np.asarray(select_center, dtype=float)
+        distance = np.linalg.norm(centers[candidates] - point, axis=1)
+        within = distance < 0.16 * np.hypot(w, h)
+        if strict:
+            candidates = candidates[within]
+            distance = distance[within]
+        if not len(candidates):
+            return np.zeros_like(pixels), None
+        # Prefer a component that actually contains the clicked/expected point.
+        bbox = stats[candidates, :4]
+        inside = ((point[0] >= bbox[:, 0] - 4) &
+                  (point[0] <= bbox[:, 0] + bbox[:, 2] + 4) &
+                  (point[1] >= bbox[:, 1] - 4) &
+                  (point[1] <= bbox[:, 1] + bbox[:, 3] + 4))
+        scores = -distance / max(1.0, np.hypot(w, h)) + 0.25 * inside
+    else:
+        if previous_center is not None and len(candidates):
+            distance = np.linalg.norm(centers[candidates] - previous_center, axis=1)
+            candidates = candidates[distance < 0.18 * np.hypot(w, h)]
+        if not len(candidates):
+            return np.zeros_like(pixels), None
+        scores = stats[candidates, -1].astype(float)
+        if previous_center is not None:
+            offsets = (centers[candidates] - previous_center) / (0.06 * np.hypot(w, h))
+            scores /= 1 + (offsets ** 2).sum(axis=1)
     selected = candidates[scores.argmax()]
-    return ((labels == selected) & ~likely_shadow & (valid>0)).astype(np.uint8) * 255, centers[selected]
+    selected_pixels=(labels == selected) & ~likely_shadow & (valid>0)
+    if select_box is not None:
+        # A selected person touching another can form one connected component.
+        # Keep only pixels within the identity box (already expanded by the
+        # tracker during motion); otherwise the other person joins the trail.
+        x0,y0,x1,y1=np.asarray(select_box,float)
+        region=np.zeros_like(selected_pixels)
+        region[max(0,int(y0)):min(h,int(np.ceil(y1))),
+               max(0,int(x0)):min(w,int(np.ceil(x1)))]=True
+        selected_pixels &= region
+        yy,xx=np.nonzero(selected_pixels)
+        if not len(xx):
+            return np.zeros_like(pixels),None
+        chosen_center=np.array([xx.mean(),yy.mean()],float)
+    else:
+        chosen_center=centers[selected]
+    return selected_pixels.astype(np.uint8)*255, chosen_center

@@ -16,8 +16,9 @@ import imageio_ffmpeg
 import numpy as np
 
 from .core import load_frames
-from .activation import retime
+from .activation import activation_window
 from .motion import CameraPath, camera_step, scene_discontinuity, subject_mask
+from .target import TargetPath
 
 
 GREEN_HUE = 120
@@ -98,7 +99,7 @@ def video_duration(source, info):
     return min(count / fps, MAX_SECONDS)
 
 
-def sam_seed(path, times, threshold, person, time, frame):
+def sam_seed(path, times, threshold, person, time, frame, target=None):
     index = int(np.abs(times - time).argmin())
     step = camera_step(path.frames[index], frame)
     if step is None:
@@ -107,16 +108,36 @@ def sam_seed(path, times, threshold, person, time, frame):
     size = (frame.shape[1], frame.shape[0])
     background = cv2.warpAffine(reference, step[:2], size)
     valid = cv2.warpAffine(coverage, step[:2], size, flags=cv2.INTER_NEAREST)
-    mask, center = subject_mask(frame, background, valid, threshold)
+    target_center = None
+    if target is not None:
+        anchor_center = target.center_for_anchor(index)
+        if anchor_center is None:
+            return None
+        target_center = (step @ [*anchor_center, 1])[:2]
+        if target.user_box:
+            # With a user-drawn rectangle, SAM must be prompted with THAT
+            # person, even if they were not moving on this particular frame.
+            from .target import project_box
+            box=project_box(target.box_for_anchor(index),step)
+            x0,y0,x1,y1=np.round(box).astype(int)
+            x0,y0=max(0,x0),max(0,y0)
+            x1,y1=min(frame.shape[1],x1),min(frame.shape[0],y1)
+            prompt=np.zeros(frame.shape[:2],np.uint8)
+            if x1>x0 and y1>y0:
+                prompt[y0:y1,x0:x1]=255
+                return prompt
+            return None
+    mask, center = subject_mask(frame, background, valid, threshold,
+                                select_center=target_center, strict=target is not None)
     if center is None:
         return None
     if person is None:
         return mask
-    verified, confirmed = person.refine(frame, mask, background)
+    verified, confirmed = person.refine(frame, mask, background, target_center=target_center)
     return verified if confirmed and verified.any() else None
 
 
-def _render_frames(source, path, times, fps, count, threshold, silent_file, window, limit, last_color_frame, stages, people_only, sam, expected_duration=None):
+def _render_frames(source, path, times, fps, count, threshold, silent_file, window, limit, last_color_frame, stages, people_only, sam, expected_duration=None, target=None):
     height, width = path.frames[0].shape[:2]
     # H.264 with 4:2:0 chroma requires even dimensions. Pad inside FFmpeg.
     padding = "pad=ceil(iw/2)*2:ceil(ih/2)*2"
@@ -139,7 +160,7 @@ def _render_frames(source, path, times, fps, count, threshold, silent_file, wind
         raise ValueError("Person-only trails need MediaPipe from requirements.txt installed in the Python environment running the app.")
     refined = sam_frames = peak_echoes = 0
     person_shots = set()
-    if sam is None and matte.model is not None and not people_only:
+    if sam is None and matte.model is not None and not people_only and target is None:
         # Look ahead so partial entrants and cars do not seed the trail before
         # the first confident person detection in a shot.
         for i in np.unique(np.linspace(0,len(path.frames)-1,min(9,len(path.frames))).astype(int)):
@@ -166,7 +187,7 @@ def _render_frames(source, path, times, fps, count, threshold, silent_file, wind
         tracked = ((t, frame, None) for t, frame in frames)
     else:
         def seed_at(time, frame):
-            return sam_seed(path, times, threshold, matte, time, frame)
+            return sam_seed(path, times, threshold, matte, time, frame, target)
         tracked = sam.track(frames, seed_at)
     written = detected = 0
     try:
@@ -239,7 +260,31 @@ def _render_frames(source, path, times, fps, count, threshold, silent_file, wind
                 bg = cv2.warpAffine(reference, step[:2], size)
                 valid = cv2.warpAffine(coverage, step[:2], size, flags=cv2.INTER_NEAREST)
                 predicted = None if center_world is None else (pose @ center_world)[:2]
-                mask, center = subject_mask(frame, bg, valid, threshold, predicted)
+                target_center = None
+                if target is not None:
+                    anchor_center = target.center_for_anchor(anchor)
+                    if anchor_center is not None:
+                        target_center = (step @ [*anchor_center, 1])[:2]
+                    # Only use a center from the live tracker if it remains
+                    # consistent with the manually selected person's path.
+                    if target_center is None:
+                        predicted = None
+                    elif predicted is not None and np.linalg.norm(predicted-target_center) < 0.07*np.hypot(width,height):
+                        target_center = 0.65*predicted + 0.35*target_center
+                target_box = None
+                if target is not None:
+                    anchor_box = target.box_for_anchor(anchor)
+                    if anchor_box is not None:
+                        from .target import project_box
+                        target_box = project_box(anchor_box, step)
+                        # Permit ordinary limb motion around the selected box,
+                        # but do not expand to the whole scene or other people.
+                        dimensions=target_box[2:]-target_box[:2]
+                        margin=np.maximum(6,dimensions*.16)
+                        target_box = target_box + [-margin[0],-margin[1],margin[0],margin[1]]
+                mask, center = subject_mask(frame, bg, valid, threshold, predicted if target is None else None,
+                                            select_center=target_center, select_box=target_box,
+                                            strict=target is not None)
                 aligned_bg = cv2.bitwise_and(bg, bg, mask=valid)
                 motion_mask = mask
                 if center is None:
@@ -257,10 +302,25 @@ def _render_frames(source, path, times, fps, count, threshold, silent_file, wind
                     memory.update(alpha, sam_mask is not None)
                     extraction = "SAM 2.1 Tiny tracked subject" if sam_mask is not None else "SAM 2.1 Tiny · subject unavailable"
                 else:
-                    mask, used_person = matte.refine(frame, mask, bg, prior)
+                    raw_motion_target = mask.copy() if target_box is not None else None
+                    mask, used_person = matte.refine(frame, mask, bg, prior, target_center=target_center)
+                    if target_box is not None and mask.any():
+                        x0,y0,x1,y1=target_box.astype(int)
+                        permitted=np.zeros_like(mask)
+                        permitted[max(0,y0):min(height,y1),max(0,x0):min(width,x1)]=255
+                        original_pixels=np.count_nonzero(mask)
+                        mask=cv2.bitwise_and(mask,permitted)
+                        # If MediaPipe found a different person outside the
+                        # chosen box, reject that partial cutout and retain
+                        # the selected subject's own motion evidence.
+                        if used_person and np.count_nonzero(mask)<0.30*original_pixels:
+                            used_person=False
+                            mask=raw_motion_target
+                        else:
+                            used_person = used_person and mask.any()
             if step is not None and sam is None:
                 propagated = False
-                if not used_person and person_locked:
+                if not used_person and person_locked and target is None:
                     mask = empty
                     if prior is not None and memory.gap<2:
                         delta = cv2.absdiff(frame,bg).max(axis=2)
@@ -375,7 +435,7 @@ def _render_frames(source, path, times, fps, count, threshold, silent_file, wind
     return written, detected, refined, peak_echoes, matte is not None and matte.model is not None, sam_frames
 
 
-def process_trail_video(source, output, count=8, threshold=25, activate=False, people_only=False, extraction_model="default", video_filename="trail.mp4", stages_filename="stages.mp4"):
+def process_trail_video(source, output, count=8, threshold=25, activate=False, people_only=False, extraction_model="default", video_filename="trail.mp4", stages_filename="stages.mp4", target_point=None):
     sam_resolution = SAM_RESOLUTIONS.get(extraction_model)
     if extraction_model != "default" and sam_resolution is None:
         raise ValueError("Unknown subject extraction model.")
@@ -386,15 +446,14 @@ def process_trail_video(source, output, count=8, threshold=25, activate=False, p
     output = Path(output)
     output.mkdir(exist_ok=True, parents=True)
     with TemporaryDirectory(dir=output) as tmp:
-        window = None
+        # Apply the green activation effect at the ORIGINAL playback speed.
+        # Do not retime the source: both videos use the same original frames
+        # and the input audio stays synchronized with them.
+        window = activation_window(fps, duration) if activate else None
         limit = MAX_SECONDS
-        if activate:
-            retimed = Path(tmp) / "retimed.mp4"
-            window = retime(source, retimed, fps, duration)
-            source = retimed
-            limit = MAX_SECONDS * 2
-            frames, times, _ = load_frames(source, max_frames=60, max_seconds=limit)
         path = CameraPath(frames)
+        target = (TargetPath(path, times, threshold, *target_point)
+                  if target_point is not None else None)
         silent = Path(tmp) / "silent.mp4"
         height, width = frames[0].shape[:2]
         stages = StageRecorder(Path(tmp)/"stages.mp4", width, height, fps)
@@ -404,6 +463,7 @@ def process_trail_video(source, output, count=8, threshold=25, activate=False, p
         written, detected, refined, peak_echoes, matte_available, sam_frames = _render_frames(
             source, path, np.asarray(times), fps, count, threshold, silent, window, limit, last_color_frame,
             stages, people_only, sam, (window[1] + (duration * 0.15) if window else duration),
+            **({'target': target} if target is not None else {}),
         )
         finished = Path(tmp) / "finished.mp4"
         subprocess.run([
@@ -419,25 +479,29 @@ def process_trail_video(source, output, count=8, threshold=25, activate=False, p
             "duration": written / fps, "detected_frames": detected, "person_matte_frames": refined,
             "person_model_loaded": matte_available, "peak_visible_afterimages": peak_echoes,
             "afterimages": count, "activation_window": window, "extraction_model": extraction_model,
-            "sam_matte_frames": sam_frames, "sam_resolution": sam_resolution}
+            "sam_matte_frames": sam_frames, "sam_resolution": sam_resolution,
+            "selected_subject": target_point is not None}
 
 
-def process_dual_trail_video(source, output, count=8, threshold=25, people_only=False, extraction_model="default"):
+def process_dual_trail_video(source, output, count=8, threshold=25, people_only=False, extraction_model="default", target_point=None):
     """Make TWO distinct MP4s from the same unmodified source upload.
 
-    Activation retimes only its own working copy. Superspeed always decodes
-    the ORIGINAL file, so its color, audio and playback speed remain intact.
+    Both outputs decode the ORIGINAL video at normal speed. Activation uses
+    a timed green grade and persistent colored poses; Superspeed uses only
+    a diffuse streak, retaining the original colors and timing.
     Each result has its own inspectable stage recording and metadata.
     """
-    print("Time Weaving: 1/2 preparing and rendering slow-motion activation", flush=True)
+    print("Time Weaving: 1/2 rendering normal-speed green activation", flush=True)
     activation = process_trail_video(
         source, output, count, threshold, True, people_only, extraction_model,
         video_filename="activation.mp4", stages_filename="activation_stages.mp4",
+        **({'target_point': target_point} if target_point is not None else {}),
     )
     print("Time Weaving: 2/2 rendering original-speed superspeed streak", flush=True)
     superspeed = process_trail_video(
         source, output, count, threshold, False, people_only, extraction_model,
         video_filename="superspeed.mp4", stages_filename="superspeed_stages.mp4",
+        **({'target_point': target_point} if target_point is not None else {}),
     )
     print("Time Weaving: both outputs completed", flush=True)
     # Top-level fields retain compatibility with single-video consumers.

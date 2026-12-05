@@ -1,6 +1,6 @@
 # Time Weaving | Motion Story
 
-Time Weaving is a local computer vision project for turning a short video of one moving subject into a motion trail video or a single photograph. The **Motion Trail Video** studio generates **two downloadable MP4 outputs from a single upload**: **Activation** creates a half-speed video with persistent, detailed colored copies of distinct poses, a lime-graded scene with the live subject in original colors, and a fixed 1.12× center-frame digital crop (no camera tracking); **Superspeed** preserves original colors and playback timing, drawing only one diffused streak along the path that contracts inward at the end. Each result has its own interactive processing breakdown and frame inspector. The **Photo Studio** produces a PNG that combines selected moments and lets you compare them with evenly spaced poses.
+Time Weaving is a local computer vision project for turning a short video of one moving subject into a motion trail video or a single photograph. The **Motion Trail Video** studio generates **two downloadable MP4 outputs from a single upload**: **Activation** retains the original video speed with persistent, detailed colored copies of distinct poses, a lime-graded scene with the live subject in original colors, and a fixed 1.12× center-frame digital crop (no camera tracking); **Superspeed** preserves original colors and playback timing, drawing only one diffused streak along the path that contracts inward at the end. Each result has its own interactive processing breakdown and frame inspector. The **Photo Studio** produces a PNG that combines selected moments and lets you compare them with evenly spaced poses.
 
 ## Quick start
 
@@ -52,13 +52,13 @@ Use `curl.exe` for the download in PowerShell. CPU renders can take several minu
 
 1. Upload an original video or choose **Use sample runner**. Select **Trail subject**, **Extraction model**, and the pose-sampling detail level (2–16).
 2. Press **Generate both videos**. The server produces **two independent results from the same original upload**, not two variations of a retimed output:
-   - **Activation (`activation.mp4`):** the middle section slows to half speed; lime grading changes the scenery while preserving the live subject’s original skin and clothing colors. Detailed, tinted afterimages persist throughout activation, and a fixed 1.12× center-frame crop slightly enlarges the scene without panning.
+   - **Activation (`activation.mp4`):** the footage stays at normal speed; lime grading fades in during the middle section and changes the scenery while preserving the live subject’s original skin and clothing colors. Detailed, tinted afterimages persist throughout activation, and a fixed 1.12× center-frame crop slightly enlarges the scene without panning.
    - **Superspeed (`superspeed.mp4`):** the original frame timing, natural scene colors, and original audio (when present) are retained. Only **one soft, directional streak** made from the subject's original colors is drawn along the path, with no identifiable copied faces, hands, or limbs. The streak accelerates inward and contracts at the end. **No slow motion or camera-follow zoom.**
 3. The page shows **two players and two separate Download MP4 buttons**, plus a frame-inspection button for each result. The server terminal announces rendering stages **1/2** and **2/2**. Processing of the two versions is sequential; choosing SAM means its model is run once per output, which can be slow on a CPU.
 
 **Live-subject color:** Activation grades the **background**, not the moving subject. The person is composited in their natural source-frame colors (skin, clothing, and shading) above the green-to-blue afterimages. Foreground-mask accuracy affects how cleanly this separation works.
 
-**Speed note:** Activation's FFmpeg interpolation now defaults to the fast `blend` method, rather than CPU-intensive motion-compensated `mci`. If higher-quality optical-flow interpolation is worth the additional computation, set `TIMEWEAVE_INTERPOLATION=mci` before launching. Use `TIMEWEAVE_INTERPOLATION=dup` for the fastest, less-smooth frame duplication. A CUDA-enabled PyTorch install accelerates SAM, but does not accelerate this FFmpeg filter.
+**Playback-speed note:** Both videos use the original source's playback speed and audio timing. Activation applies its green background grade and accumulated afterimages only during a frame-aligned window (approximately the middle 70% of the clip), smoothly fading in and out. It no longer creates an FFmpeg slow-motion or interpolated copy. SAM inference can use CUDA when available; video decoding, compositing and encoding use their existing implementations.
 
 The renderer estimates camera motion using Lucas–Kanade feature tracking and a RANSAC similarity transform. A pixel-wise median of aligned frames estimates the background. Strong and weak motion thresholds locate the subject, while a brightness and color comparison suppresses likely shadows. The selected extraction method refines the cutout.
 
@@ -71,7 +71,7 @@ Under `outputs/<job_id>/`, the two video files are `activation.mp4` and `supersp
 ### Inspect the render
 
 - **How your motion trail was made** shows six synchronized stages from the rendered upload. Scrub the shared timeline to compare the source frame, aligned background, motion mask, subject cutout, afterimages, and final composite. Expand a method note to see how that stage works. The cutout note describes the extraction method used and the status of the displayed frame. The final composite stage shows the fixed center crop only in Activation; extraction stages remain in original image coordinates.
-- **Inspect this frame** opens the detailed nine-stage inspector at the current preview time. It includes the person probability or SAM mask, live protection mask, and protection overlay. Zoom in or select an afterimage timestamp to inspect the pose that produced it. Both views use the output timeline, including half-speed sections.
+- **Inspect this frame** opens the detailed nine-stage inspector at the current preview time. It includes the person probability or SAM mask, live protection mask, and protection overlay. Zoom in or select an afterimage timestamp to inspect the pose that produced it. Both views use the original-speed output timeline.
 
 ## Photo Studio
 
@@ -131,9 +131,61 @@ For API clients, `POST /api/process` accepts an upload and `POST /api/demo` rend
 ## Adjust the video effect yourself
 
 - **Superspeed streak contraction speed:** open `timeweave/effects.py` and change `STREAK_IDLE_CONTRACT_SECONDS = 0.34` (contraction after motion stops) and `STREAK_END_CONTRACT_SECONDS = 0.40` (contraction at the end of the clip). Smaller values mean a faster pull-in. `STREAK_IDLE_HOLD_SECONDS = 0.16` is the wait after movement stops; `STREAK_END_LEAD_SECONDS = 0.45` is how early the end contraction starts. `STREAK_ACCELERATION_POWER = 2.0` changes the ease/acceleration shape, not the underlying clip speed. `SpeedStreak(max_age=1.0)` controls streak history length. **Superspeed itself plays at the source's normal speed** (see `process_dual_trail_video()` in `timeweave/video.py`).
-- **Slow-motion playback speed:** `timeweave/activation.py`, inside `retime()`. It is currently fixed at **0.5×**: interpolated video frames and `select`/`setpts` keep the middle portion at half speed, while `atempo=0.5` slows audio. This is a coordinated retiming algorithm; changing only `atempo` would desynchronize audio/video.
+- **Activation timing (no slow motion):** `timeweave/activation.py`, inside `activation_window()`. The green grade and persistent afterimages turn on at about 15% of the clip and fade off by about 85%. The original footage and audio always play at **1.0×** speed. Adjust the `0.15` and `0.85` fractions to change when the effect starts and ends.
 - **Lime/green scenery color:** `timeweave/effects.py`, at `SHADOW = _bgr('#052716')`, `DARK_GREEN = _bgr('#14682E')`, and `LIME = _bgr('#2DFF3B')`. A midtone green stop is inside `lime_mint_grade()` (`_bgr('#24B82F')`). Change these hex anchors to adjust the activation **background**. The live subject retains original colors.
 - **Green-to-blue afterimage colors:** `timeweave/video.py`, `GREEN_HUE = 120` and `BLUE_HUE = 240`, used by `trail_color()`. These are OpenCV HSV hues expressed in *degrees*, because the conversion uses floating-point HSV. Smaller/larger values adjust afterimage hue, separately from the background. `0.46 * original + 0.54 * tinted` in `paint_textured_pose()` controls color tint strength.
 - **Static zoom amount:** `timeweave/effects.py`, `ACTIVATION_ZOOM = 1.12`. Use `1.0` for no zoom; it never tracks the subject.
 
 Restart `python run.py` after changing these settings and re-render: previous MP4 files do not update automatically.
+
+### Choosing the correct person in multi-person videos
+
+If two people are present (for example, a puncher and their partner), the
+largest moving region may not be the person you want. Before selecting **Generate
+both videos**, use the new **Choose the person to follow** preview:
+
+1. Upload the **original source video**, not a previously rendered trail.
+2. Pause on a frame where the intended person is clearly visible **and moving**.
+3. Click the center of that person's body in the source preview. A yellow marker
+   shows the selected point and the timestamp. Click again to change the choice.
+4. Generate both videos. The same selected subject guides foreground extraction
+   and SAM's initial prompt in **both** activation and superspeed.
+5. Choose **Clear subject selection** to restore the original automatic behavior.
+
+The target selector finds the connected moving subject nearest to the click
+at that time, then follows its position **forward and backward** across the
+sampled frames. When the selected person is missing, it avoids automatically
+switching to a larger moving subject. The chosen timestamp must be within the
+first 25 seconds of the clip. If the selected frame has no separable moving
+subject, the website asks you to select a different moving frame. Close
+occlusions, similar clothing, and crossing subjects can still cause imperfect
+tracking; SAM segmentation is preferable for difficult scenes.
+
+API users can pass `target_x` and `target_y` as normalized values (0–1) and
+`target_time` as seconds. All three must be provided together; omission retains
+the earlier automatic selection behavior. Photo Studio is unchanged.
+
+### Choosing the correct subject in a two-person video
+
+The trail video studio has an explicit **paused-frame box picker** (instead of
+clicking the native player, which can interfere with playback controls). Upload
+the **original** clip and scrub to a clear view of the person you want. Click
+**Draw selection box** and drag a tight rectangle enclosing **that person only**.
+If your MOV file cannot play in the browser, click **Browse extracted frames (MOV fallback)**: the server decodes a set of JPEG thumbnails, and you can choose a frame without needing browser MOV support. Click **Preview selected subject** before generating: the green overlay indicates
+which moving pixels the Standard detector associates with the target; a yellow
+box with no green overlay means a reliable motion cutout was unavailable at that
+instant. In that case, pick another frame where the person is moving or use
+**SAM 2.1 Tiny** for more difficult scenes. Click **Generate both videos** to
+apply the selected subject to activation and superspeed.
+
+The selection coordinates are relative to the original frame, independent of
+browser size, and are passed to the server as normalized `target_box_x0`,
+`target_box_y0`, `target_box_x1`, and `target_box_y1` along with the selected
+center and timestamp. The tracker carries this region through the shot without
+falling back to the largest moving person. SAM receives the selected rectangle
+as an explicit prompt, including when the chosen person is briefly still.
+The Standard detector uses the box to keep nearby subjects out of its mask.
+**Limitations:** crossing/occluded people, masks that merge at contact, and
+fast subject movement can still be difficult. The green overlay validates the
+initial detection, not every future frame. The rest of Photo Studio and both
+video effects are unchanged.

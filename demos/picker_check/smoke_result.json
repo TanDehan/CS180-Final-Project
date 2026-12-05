@@ -1,0 +1,14 @@
+{
+  "target_tracked": 43,
+  "length": 43,
+  "results": {
+    "activation": {
+      "duration": 1.7916666666666667,
+      "detected_frames": 20
+    },
+    "superspeed": {
+      "duration": 1.7916666666666667,
+      "detected_frames": 20
+    }
+  }
+}

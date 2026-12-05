@@ -32,7 +32,7 @@ class PersonMatte:
         if self.model is not None:
             self.model.close()
 
-    def refine(self, frame, mask, background=None, prior=None):
+    def refine(self, frame, mask, background=None, prior=None, target_center=None):
         self.raw = None
         if self.model is None or (not mask.any() and prior is None):
             return mask, False
@@ -42,6 +42,11 @@ class PersonMatte:
         radius = max(32, round(max(h, w) * 1.05))
         height, width = mask.shape
         cx, cy = x + w//2, y + h//2
+        if target_center is not None:
+            cx, cy = map(lambda a: int(round(a)), target_center)
+            # The explicit target must be the only possible MediaPipe input.
+            # Running whole-scene Pose first can lock onto the wrong person.
+            radius = max(26, round(max(h, w) * 0.75))
         roi = np.s_[max(0,cy-radius):min(height,cy+radius),
                     max(0,cx-radius):min(width,cx+radius)]
         # Embedded portrait clips can have more black border than scene area.
@@ -51,7 +56,7 @@ class PersonMatte:
         if not len(columns):
             return mask, False
         scene = np.s_[:, columns[0]:columns[-1]+1]
-        for region in (scene, roi):
+        for region in ((roi,) if target_center is not None else (scene, roi)):
             detection = self.model.process(cv2.cvtColor(frame[region], cv2.COLOR_BGR2RGB))
             if detection.segmentation_mask is None:
                 continue
