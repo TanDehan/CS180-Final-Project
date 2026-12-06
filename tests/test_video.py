@@ -83,6 +83,11 @@ def test_fast_sam_demo_renders_tracked_masks(monkeypatch):
         assert result["sam_matte_frames"] >= 2
         assert any(d["saved"] and d["mask"] == "SAM 2.1 Tiny tracked subject" for d in details)
         assert result["peak_visible_afterimages"] > 0
+        start, end = result["activation_window"]
+        collapse_start = end - min(.8, (end - start) / 4)
+        returning = [d for i, d in enumerate(details) if collapse_start <= i / result["fps"] < end]
+        assert any(d["echoes"] for d in returning)
+        assert not any(d["saved"] for d in returning)
     finally:
         request("DELETE", "/api/results/" + result["job_id"])
 

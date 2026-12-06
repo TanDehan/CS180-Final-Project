@@ -2,7 +2,7 @@
 from .continuity import FramePair, PendingFrame
 from .inspection import StageRecorder
 from .echo import EchoTrail
-from .effects import FollowCamera, SpeedStreak, lime_mint_grade
+from .effects import FollowCamera, SpeedStreak, lime_mint_grade, _bgr
 from .matting import MatteMemory, refine_cutout
 from .person import PersonMatte, connected_live_alpha
 from .sam import SAM_RESOLUTIONS, SamTracker
@@ -52,8 +52,10 @@ def paint_ghost(result, warped_gray, mask, progress, strength):
     patch += (alpha * strength)[:,:,None] * (color - patch)
 
 
-def paint_textured_pose(canvas, original, warp, exposed, progress, strength):
+def paint_textured_pose(canvas, original, warp, exposed, progress, strength, style="soft"):
     """Warp just the exposed pose region, preserving the captured color texture."""
+    if style not in {"soft", "anime_bold"}:
+        raise ValueError("Unknown ghost style")
     x, y, w, h = cv2.boundingRect(exposed)
     if not w or not h or strength <= 0:
         return
@@ -63,7 +65,22 @@ def paint_textured_pose(canvas, original, warp, exposed, progress, strength):
     region = np.s_[y:y+h, x:x+w]
     alpha = exposed[region].astype(np.float32) / 255
     luma = cv2.cvtColor(source, cv2.COLOR_BGR2GRAY)
-    color = 0.46 * source.astype(np.float32) + 0.54 * trail_color(luma, progress)
+    if style == "anime_bold":
+        # Saturated neon palette, with younger captures brighter/cyan and
+        # older captures deeper blue. Luma modulates body shading, so faces,
+        # clothing folds and limbs do not become uniform solid-color masks.
+        age_color = _bgr('#123AB9')
+        recent_color = _bgr('#24BFF5')
+        base = age_color * (1 - progress) + recent_color * progress
+        shade = np.clip(0.40 + 0.95 * (luma.astype(np.float32) / 255.), 0.40, 1.25)
+        color = np.clip(base[None, None, :] * shade[:, :, None]
+                        + 0.17 * source.astype(np.float32), 0, 255)
+        # Stronger coverage without affecting the live foreground protection.
+        strength = min(0.92, strength * 1.22)
+    else:
+        ghost_luma = cv2.addWeighted(luma, 0.78, luma, 0, 50)
+        tint = trail_color(ghost_luma, 0.5 + 0.37 * progress)
+        color = 0.30 * source.astype(np.float32) + 0.70 * tint
     target = canvas[region]
     target += (alpha * strength)[:,:,None] * (color - target)
 
@@ -82,6 +99,11 @@ def decoded_frames(cap, fps, limit, size):
         if t + 1e-8 >= sampled / fps:
             yield t, cv2.resize(frame, size, interpolation=cv2.INTER_AREA)
             sampled += 1
+
+
+def in_activation_accumulation(t, start, end, collapse_duration):
+    """Capture ghosts only after activation starts and before collapse."""
+    return start <= t < end - collapse_duration
 
 
 def video_duration(source, info):
@@ -116,7 +138,7 @@ def sam_seed(path, times, threshold, person, time, frame):
     return verified if confirmed and verified.any() else None
 
 
-def _render_frames(source, path, times, fps, count, threshold, silent_file, window, limit, last_color_frame, stages, people_only, sam, expected_duration=None):
+def _render_frames(source, path, times, fps, count, threshold, silent_file, window, limit, last_color_frame, stages, people_only, sam, expected_duration=None, ending_mode="anime", camera_mode="original", ghost_style="anime_bold", grade_style="cinematic"):
     height, width = path.frames[0].shape[:2]
     # H.264 with 4:2:0 chroma requires even dimensions. Pad inside FFmpeg.
     padding = "pad=ceil(iw/2)*2:ceil(ih/2)*2"
@@ -129,10 +151,11 @@ def _render_frames(source, path, times, fps, count, threshold, silent_file, wind
     # Retain every deliberately sampled distinct pose until the activation ends.
     # Capture density adapts to active duration, keeping CPU usage bounded.
     span = (window[1]-window[0]) if activation else 0
+    collapse_duration = min(0.8, span / 4)
     trail = EchoTrail(count, persistent=True,
                      min_interval=span / max(8, min(24, 2*count))) if activation else None
     streak = SpeedStreak() if not activation else None
-    follow = FollowCamera(width, height, 1.12) if activation else None
+    follow = FollowCamera(width, height, 1.12) if activation and camera_mode == "follow" else None
     matte = PersonMatte() if sam is None or people_only else None
     memory = MatteMemory()
     if people_only and matte.model is None:
@@ -217,8 +240,11 @@ def _render_frames(source, path, times, fps, count, threshold, silent_file, wind
             power = 1.0
             if activation:
                 start, end = window
-                ramp = min(0.30, (end-start)/4)
-                power = float(np.clip(min(t-start, end-t)/max(ramp,0.01), 0, 1))
+                attack = min(0.30, span / 4)
+                release = min(0.9, span / 4)
+                entry = float(np.clip((t-start)/attack, 0, 1))
+                ghost_power = entry**2 * (3-2*entry)
+                power = float(np.clip(min(entry, (end-t)/release), 0, 1))
                 power = power**2 * (3-2*power)
             empty = np.zeros((height, width), np.uint8)
             aligned_bg = np.zeros_like(frame)
@@ -311,11 +337,12 @@ def _render_frames(source, path, times, fps, count, threshold, silent_file, wind
                     past = pair.transport(pending.alpha) if pending.capture.any() else None
                 future = pair.transport(live_alpha, from_next=True) if pair and confirmed else None
                 pending.write(writer, stages, future)
-            graded = lime_mint_grade(frame, live_alpha, power) if activation else frame.astype(np.float32)
+            graded = lime_mint_grade(frame, live_alpha, power, grade_style) if activation else frame.astype(np.float32)
             result = graded.copy()
             if activation:
                 serial_before = trail.serial
-                if confirmed:
+                phase = float(np.clip((t - (end - collapse_duration)) / collapse_duration, 0, 1))
+                if confirmed and in_activation_accumulation(t, start, end, collapse_duration):
                     trail.advance(frame.copy(), capture, pose, t)
                     saved = trail.serial != serial_before
                     if saved:
@@ -324,13 +351,18 @@ def _render_frames(source, path, times, fps, count, threshold, silent_file, wind
                         progress = min(1.0, (written - first_color_frame) / max(1, last_color_frame - first_color_frame))
                         stored_poses[serial_before] = (written, progress)
                 if power:
-                    visible = trail.visible(live_alpha, pose, t)
+                    visible = trail.visible(live_alpha, pose, t, phase, ending_mode=ending_mode)
                     peak_echoes = max(peak_echoes, len(visible))
                 for echo, warp, exposed, strength in reversed(visible):
                     _, progress = stored_poses[echo.serial]
-                    paint_textured_pose(ghost_view, echo.frame, warp, exposed, progress, power * strength)
-                    paint_textured_pose(result, echo.frame, warp, exposed, progress, power * strength)
-                viewport = follow.matrix(live_alpha)
+                    opacity = strength * ghost_power
+                    paint_textured_pose(ghost_view, echo.frame, warp, exposed, progress, opacity, ghost_style)
+                    paint_textured_pose(result, echo.frame, warp, exposed, progress, opacity, ghost_style)
+                if visible and ghost_style == "soft":
+                    # Preserve the older translucent appearance as an option.
+                    result = cv2.addWeighted(graded, 0.42, result, 0.58, 0)
+                    ghost_view *= 0.58
+                viewport = follow.matrix(live_alpha) if follow is not None else None
                 # Final foreground protection must restore the ORIGINAL person,
                 # not the scene grade, over even intersecting green/blue echoes.
                 live_frame = frame
@@ -370,7 +402,15 @@ def _render_frames(source, path, times, fps, count, threshold, silent_file, wind
     return written, detected, refined, peak_echoes, matte is not None and matte.model is not None, sam_frames
 
 
-def process_trail_video(source, output, count=8, threshold=25, activate=False, people_only=False, extraction_model="default", video_filename="trail.mp4", stages_filename="stages.mp4"):
+def process_trail_video(source, output, count=8, threshold=25, activate=False, people_only=False, extraction_model="default", video_filename="trail.mp4", stages_filename="stages.mp4", ending_mode="anime", camera_mode="original", ghost_style="anime_bold", grade_style="cinematic"):
+    if ending_mode not in {"anime", "converge"}:
+        raise ValueError("Unknown ghost ending mode")
+    if camera_mode not in {"original", "follow"}:
+        raise ValueError("Unknown camera mode")
+    if ghost_style not in {"anime_bold", "soft"}:
+        raise ValueError("Unknown ghost style")
+    if grade_style not in {"cinematic", "classic"}:
+        raise ValueError("Unknown grade style")
     sam_resolution = SAM_RESOLUTIONS.get(extraction_model)
     if extraction_model != "default" and sam_resolution is None:
         raise ValueError("Unknown subject extraction model.")
@@ -399,6 +439,8 @@ def process_trail_video(source, output, count=8, threshold=25, activate=False, p
         written, detected, refined, peak_echoes, matte_available, sam_frames = _render_frames(
             source, path, np.asarray(times), fps, count, threshold, silent, window, limit, last_color_frame,
             stages, people_only, sam, (window[1] + (duration * 0.15) if window else duration),
+            ending_mode=ending_mode, camera_mode=camera_mode, ghost_style=ghost_style,
+            grade_style=grade_style,
         )
         finished = Path(tmp) / "finished.mp4"
         subprocess.run([
@@ -414,10 +456,14 @@ def process_trail_video(source, output, count=8, threshold=25, activate=False, p
             "duration": written / fps, "detected_frames": detected, "person_matte_frames": refined,
             "person_model_loaded": matte_available, "peak_visible_afterimages": peak_echoes,
             "afterimages": count, "activation_window": window, "extraction_model": extraction_model,
+            "ending_mode": ending_mode if activate else None,
+            "camera_mode": camera_mode if activate else None,
+            "ghost_style": ghost_style if activate else None,
+            "grade_style": grade_style if activate else None,
             "sam_matte_frames": sam_frames, "sam_resolution": sam_resolution}
 
 
-def process_dual_trail_video(source, output, count=8, threshold=25, people_only=False, extraction_model="default"):
+def process_dual_trail_video(source, output, count=8, threshold=25, people_only=False, extraction_model="default", ending_mode="anime", camera_mode="original", ghost_style="anime_bold", grade_style="cinematic"):
     """Make TWO distinct MP4s from the same unmodified source upload.
 
     Activation retimes only its own working copy. Superspeed always decodes
@@ -428,6 +474,8 @@ def process_dual_trail_video(source, output, count=8, threshold=25, people_only=
     activation = process_trail_video(
         source, output, count, threshold, True, people_only, extraction_model,
         video_filename="activation.mp4", stages_filename="activation_stages.mp4",
+        ending_mode=ending_mode, camera_mode=camera_mode, ghost_style=ghost_style,
+        grade_style=grade_style,
     )
     print("Time Weaving: 2/2 rendering original-speed superspeed streak", flush=True)
     superspeed = process_trail_video(

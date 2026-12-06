@@ -97,3 +97,34 @@
 .video-output h3 { font-size: 15px; margin-bottom: 9px; color: #e8f7eb; }
 .video-output video { display: block; margin-top: 14px; border-radius: 6px; aspect-ratio: 16 / 9; object-fit: contain; }
 .output-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; margin: 17px 0 3px; }
+/* Selected-subject editor: no hidden settings for point-based SAM prompts. */
+.subject-picker {margin:14px 0;padding:12px;border:1px solid #355b61;border-radius:12px;background:#101d20}
+.subject-picker canvas {display:block;width:auto;max-width:100%;height:auto;max-height:360px;cursor:crosshair;border-radius:9px;touch-action:manipulation}
+.picker-actions {display:flex;flex-wrap:wrap;gap:8px;margin-top:9px}
+.picker-actions button {flex:1}
+.picker-actions button#markActor[aria-pressed="true"] {border-color:#40edff;color:#40edff}
+.picker-actions button#markOpponent[aria-pressed="true"] {border-color:#ff5656;color:#ff8a8a}
+
+/* Streamlined video workflow. Photo studio keeps its existing layout. */
+.video-studio .hero { padding-top: 42px; padding-bottom: 26px; }
+.video-studio .studio-grid { align-items: start; }
+.video-studio .control-label input[type="number"] { width: 85px; max-width: 42%; }
+.video-studio .control-label input[type="checkbox"] { flex: 0 0 auto; }
+.video-studio .video-advanced { margin: 18px 0; }
+.video-studio .video-advanced .control-label { gap: 10px; }
+.video-studio .video-advanced select { max-width: 58%; }
+.video-studio details > summary { cursor: pointer; }
+.video-studio .inspector > summary, .video-studio .render-flow > summary { font-size: 18px; font-weight: 700; color: #d8e8df; }
+.video-studio .inspector[open] > summary, .video-studio .render-flow[open] > summary { margin-bottom: 16px; }
+.video-studio input[type="number"], .video-studio select { color: var(--ink); background: #0e1819; border: 1px solid #415c52; border-radius: 5px; padding: 7px 9px; font: inherit; }
+.video-studio input[type="range"], .video-studio input[type="checkbox"] { accent-color: var(--accent); }
+.video-studio .video-advanced > input[type="number"] { width: 100%; margin: 6px 0 12px; }
+.video-studio .inspect-note { font-size: 13px; }
+
+/* v6.1: speed controls and optional object selection. */
+.video-studio .speed-range {width:100%;margin:10px 0 0;cursor:pointer;min-height:24px}
+.video-studio .speed-note {margin:4px 0 12px;line-height:1.5}
+.video-studio .speed-feedback {font-size:13px;color:#bfdcce;margin:10px 0;line-height:1.5;min-height:2.6em}
+.video-studio button:disabled {opacity:.45;cursor:default}
+.video-studio button:focus-visible,.video-studio input:focus-visible {outline:2px solid var(--accent);outline-offset:3px}
+.video-studio fieldset {min-width:0}

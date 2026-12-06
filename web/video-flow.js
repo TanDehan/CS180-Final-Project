@@ -46,15 +46,17 @@ const openVideoFlow = (() => {
         frames.hidden = true;
         source.textContent = sourceName;
         source.hidden = false;
-        sourceMethod.textContent = result.activation_window ? 'FFmpeg interpolation' : 'OpenCV decoding';
-        sourceDetails.textContent = result.activation_window
+        sourceMethod.textContent = result.selected_subject ? 'Independent timelines' : result.activation_window ? 'FFmpeg interpolation' : 'OpenCV decoding';
+        sourceDetails.textContent = result.selected_subject
+            ? 'OpenCV decodes source frames. The primary subject and surrounding world use separate source-time positions during activation. The ending returns to intact original frames.'
+            : result.activation_window
             ? 'FFmpeg blends neighboring source frames to create intermediate frames for the half-speed section (or uses the interpolation mode configured on the server). OpenCV then reads the retimed frames for processing.'
             : 'OpenCV decodes the video and samples frames at the output frame rate, capped at 30 fps. Wide clips are resized to a working width of 640 pixels.';
 
         samSource.hidden = !result.sam_resolution;
         if (result.sam_resolution) {
             cutoutMethod.textContent = 'SAM 2.1 Tiny';
-            cutoutDetails.textContent = 'SAM stands for Segment Anything Model. Meta’s model takes a prompt and predicts which pixels belong to the same object. The motion mask supplies an initial bounding box, and SAM follows the subject to predict a mask in later frames. This render uses ' +
+            cutoutDetails.textContent = 'SAM stands for Segment Anything Model. Meta’s model takes a prompt and predicts which pixels belong to the same object. The selected points prompt SAM, which propagates masks across later frames. This render uses ' +
                 result.sam_resolution + ' × ' + result.sam_resolution + ' pixels internally.';
         } else if (result.person_matte_frames > 0) {
             cutoutMethod.textContent = 'MediaPipe Pose and GrabCut';
@@ -64,6 +66,7 @@ const openVideoFlow = (() => {
             cutoutDetails.textContent = 'The motion mask marks likely subject pixels. OpenCV’s GrabCut uses those pixels as a starting point, then compares foreground and background colors to refine uncertain edges when there is enough evidence.';
         }
 
+        document.getElementById('renderFlow').hidden = false;
         status.hidden = false;
         status.textContent = 'Loading processing stages…';
         slider.max = frameCount - 1;

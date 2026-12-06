@@ -7,3 +7,5 @@ Time_Weaving_Motion_Story/.venv/
 outputs/*
 !outputs/.gitkeep
 /models/sam2.1_hiera_tiny.pt
+
+/assets/video1.MOV

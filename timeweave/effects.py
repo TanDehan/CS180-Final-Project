@@ -1,6 +1,6 @@
 """Visual treatments used by the two intentionally distinct video modes.
 
-Activation: adaptive lime scenery / ORIGINAL-COLOR live subject and a following crop.
+Activation: optional deep-green scenery / original-color subject; static or tracking camera.
 Superspeed: one diffuse, original-color motion ribbon (never silhouette copies).
 Both operate on CPU with OpenCV and on the existing 640px working frames.
 """
@@ -31,7 +31,7 @@ def _ramp(luma: np.ndarray, stops: tuple) -> np.ndarray:
     return out
 
 
-def lime_mint_grade(frame: np.ndarray, subject_alpha: np.ndarray, amount: float) -> np.ndarray:
+def lime_mint_grade(frame: np.ndarray, subject_alpha: np.ndarray, amount: float, palette="classic") -> np.ndarray:
     """Apply the adaptive lime scene grade, leaving the live subject ungraded.
 
     The historical function name is retained for compatibility. The moving
@@ -40,6 +40,8 @@ def lime_mint_grade(frame: np.ndarray, subject_alpha: np.ndarray, amount: float)
     and the final compositor restores the original subject again on top of
     the colored, persistent afterimages.
     """
+    if palette not in {"classic", "cinematic"}:
+        raise ValueError("Unknown grading palette")
     amount = float(np.clip(amount, 0, 1))
     src = frame.astype(np.float32)
     if amount <= 0:
@@ -49,8 +51,16 @@ def lime_mint_grade(frame: np.ndarray, subject_alpha: np.ndarray, amount: float)
     low, high = np.percentile(tiny, (4, 97))
     high = max(low + 35, high)
     level = np.clip((gray - low) / (high - low), 0, 1)
-    scenery = _ramp(level, ((0, SHADOW), (0.29, DARK_GREEN),
-                            (0.67, _bgr('#24B82F')), (1, LIME)))
+    if palette == "cinematic":
+        # Preserve luminance and shadows while reducing the neon wall's
+        # dominance. These are artistic grade anchors, not an exact anime LUT.
+        scenery = _ramp(level, ((0, _bgr('#071C17')),
+                                (0.30, _bgr('#164C2A')),
+                                (0.70, _bgr('#399F38')),
+                                (1, _bgr('#A1DB55'))))
+    else:
+        scenery = _ramp(level, ((0, SHADOW), (0.29, DARK_GREEN),
+                                (0.67, _bgr('#24B82F')), (1, LIME)))
     # Retain scene texture: lime grading should not flatten highlights,
     # dark surfaces, or the scene's edges.
     detail = gray - cv2.GaussianBlur(gray, (0, 0), 2.2)
@@ -84,18 +94,30 @@ class FollowCamera:
                 self.center += 0.16 * (measured - self.center)
         if self.center is None:
             self.center = np.array([self.w / 2, self.h / 2], np.float64)
-        # Center the tracked actor even after it moves beyond the narrow range
-        # allowed by a normal 1.12x crop. Areas beyond the recorded view are
-        # edge-extended during rendering: footage cannot reveal unseen pixels.
         cx, cy = self.center
-        return np.float32([[self.zoom, 0, self.w / 2 - self.zoom * cx],
-                           [0, self.zoom, self.h / 2 - self.zoom * cy]])
+
+        # Keep the camera crop inside the original frame.
+        half_w = self.w / (2 * self.zoom)
+        half_h = self.h / (2 * self.zoom)
+
+        cx = np.clip(cx, half_w, self.w - half_w)
+        cy = np.clip(cy, half_h, self.h - half_h)
+
+        return np.float32([
+            [self.zoom, 0, self.w / 2 - self.zoom * cx],
+            [0, self.zoom, self.h / 2 - self.zoom * cy]
+        ])
 
 
 def follow_frame(frame: np.ndarray, matrix: np.ndarray) -> np.ndarray:
-    return cv2.warpAffine(frame, matrix, (frame.shape[1], frame.shape[0]),
-                          flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
-
+    return cv2.warpAffine(
+        frame,
+        matrix,
+        (frame.shape[1], frame.shape[0]),
+        flags=cv2.INTER_LINEAR,
+        borderMode=cv2.BORDER_REPLICATE
+    )
+    
 
 @dataclass
 class StreakPoint:

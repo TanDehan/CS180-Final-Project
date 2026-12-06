@@ -3,7 +3,7 @@ const openInspection = (() => {
     const el = id => document.getElementById(id);
     const video = el('stageVideo');
     const steps = [
-        ['Source', 'The working frame entering extraction. With activation enabled, this follows the half-speed output timeline.'],
+        ['Source', 'The source frame used for the primary subject at this point in playback.'],
         ['Background', 'The estimated background aligned to this frame. Black areas can indicate missing coverage or failed alignment.'],
         ['Motion mask', 'Strong changes seed the motion mask. Connected weaker changes can recover limbs. Check for missing feet, shadows, or pavement here.'],
         ['Subject cutout', 'The cutout eligible for capture on this frame. The composite can still protect the live subject using neighboring frames when capture is withheld.'],
@@ -40,7 +40,9 @@ const openInspection = (() => {
         video.style.transform = 'translate(' + (-(i%3)*100/3) + '%, ' + (-Math.floor(i/3)*100/3) + '%)';
         el('stageExplanation').textContent = i === 6 && data.sam_resolution
             ? 'The mask predicted by SAM 2.1 Tiny. Black indicates no tracked cutout on this frame.'
-            : steps[i][1];
+            : i === 8 && data.selected_subject
+                ? `Green = live primary subject (${data.actor_speed ?? 1}×); red = secondary subject at slowed WORLD time (${data.world_speed_applied ?? 'unknown'}×); yellow = both; magenta = source-time overlap region where ghosts are suppressed. If red fails to cover the secondary subject, tracking or alignment needs attention.`
+                : steps[i][1];
         details();
     }
     function details() {
@@ -92,7 +94,6 @@ const openInspection = (() => {
     el('frameBack').onclick = () => seek(index-1);
     el('frameNext').onclick = () => seek(index+1);
     el('preview').addEventListener('play', () => video.pause());
-    el('superspeedPreview').addEventListener('play', () => video.pause());
     return (result, base, source, jumpToFrame = false) => {
         sourceVideo = source || el('preview');
         video.pause();
@@ -104,6 +105,7 @@ const openInspection = (() => {
         el('frameSlider').max = data.frames-1;
         video.src = base + data.inspection.video;
         el('inspector').hidden = false;
+        el('inspector').open = jumpToFrame;
         select(jumpToFrame ? 5 : 0);
         if (jumpToFrame) {
             sourceVideo.pause();
