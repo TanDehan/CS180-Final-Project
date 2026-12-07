@@ -270,15 +270,17 @@ def recovery_frame_count(lag, fps):
 def superspeed_indices(first, last, fps, superspeed=3.):
     """Sample intact source frames, easing from fast playback to 1x.
 
-    The flash hides the cut to the delayed world clock. No actor/world
-    layers are mixed after it. The endpoint is emitted by the normal tail.
+    The flash hides the cut to the start of the full selected action.
+    No actor/world layers are mixed after it. The endpoint is emitted by
+    the normal tail.
     """
     span = last - first
     if span < 3:
         return []
-    # Target average playback rate, with at least two samples for short actions.
-    # Rounding to whole source/output frames can lower the achieved speed.
-    n = min(span - 1, max(2, math.ceil(span / superspeed)))
+    # Reserve a visible, unflashed segment when the source span allows it.
+    # For short spans, visibility takes priority over the requested average;
+    # never invent source frames or slow the average below 1x.
+    n = min(span - 1, max(2, math.ceil(.25 * fps), math.ceil(span / superspeed)))
     # Quadratic ease-out with terminal derivative of 1 source frame/output frame.
     return [first + round(span * (k/n) + (span-n)*(k/n)*(1-k/n))
             for k in range(n)]
@@ -846,7 +848,7 @@ def render_selected_from_arrays(frames, masks, output, fps, *, count=8, start=No
                                 grade_style='cinematic', camera_mode='original', stages_path=None,
                                 coverage_threshold=.75, clip_mode='full',
                                 world_interpolation='flow', occluder_masks=None, diagnostic_path=None,
-                                trim_quiet_outro=False, superspeed=3.):
+                                trim_quiet_outro=False, superspeed=3., superspeed_strategy="full"):
     """Frame-by-frame pure renderer; testable with deterministic synthetic masks.
 
     Speeds are source seconds per output second during activation.
@@ -854,6 +856,8 @@ def render_selected_from_arrays(frames, masks, output, fps, *, count=8, start=No
     if len(frames) != len(masks) or len(frames) < 3:
         raise ValueError('Source and tracked masks must match.')
     validate_speeds(actor_speed, world_speed, superspeed)
+    if superspeed_strategy not in {"full", "primary"}:
+        raise ValueError("Unknown superspeed strategy.")
     if clip_mode not in {'highlight', 'full'}:
         raise ValueError('Clip mode must be highlight or full.')
     if world_interpolation not in {'flow', 'nearest'}:
@@ -957,11 +961,34 @@ def render_selected_from_arrays(frames, masks, output, fps, *, count=8, start=No
     # Keep the legacy dual-clock recovery only for the other ending mode.
     fast_indices = []
     outro_trimmed = 0
-    fast_first_output = math.ceil(end*fps - 1e-8)
+    flash_first_output = math.ceil(end*fps - 1e-8)
+    fast_first_output = flash_first_output
     fast_sync_index = round(source_end*fps)
+    post_flash_frames = 0
+    superspeed_warning = None
+    superspeed_mode = 'none'
     if ending_mode == 'converge':
-        delayed_index = min(fast_sync_index, max(0, round(world_time(end,start,end,effective_speed)*fps)))
-        fast_indices = superspeed_indices(delayed_index, fast_sync_index, fps, superspeed)
+        # The first half of the pulse is on the collapsing composite; its
+        # second half is on a held, intact source frame. Neither half spends
+        # any accelerated samples. At 24 fps this is the same four-frame pulse.
+        post_flash_frames = 2 if fps >= 18 else 1
+        fast_first_output += post_flash_frames
+        # Replay the full selected action independently of world delay.
+        replay_start = max(0, min(fast_sync_index, round(start*fps)))
+        fast_indices = superspeed_indices(replay_start, fast_sync_index, fps, superspeed)
+        if not fast_indices:
+            superspeed_warning = 'Selected action is too short for accelerated replay (at least three source-frame intervals required).'
+        else:
+            superspeed_mode = 'full_action_replay'
+            notices = []
+            if len(fast_indices) < math.ceil(.25*fps):
+                notices.append('Selected action is too short for a 0.25 s visible superspeed segment.')
+            applied = (fast_sync_index-fast_indices[0])/len(fast_indices)
+            if applied <= actor_speed:
+                notices.append('Available source motion limits replay to a speed no greater than the primary subject speed.')
+            elif applied < superspeed-.35:
+                notices.append('Replay speed was reduced to keep accelerated frames visible after the flash.')
+            superspeed_warning = ' '.join(notices) or None
         exit_style = 'flash_cut'
         # Retain a short raw outro in a highlight, all remaining frames in Full.
         tail_count = len(frames)-fast_sync_index
@@ -1124,6 +1151,64 @@ def render_selected_from_arrays(frames, masks, output, fps, *, count=8, start=No
                                             flow_fields=(recovery_flow(j) if recovering else flow_for_pair(j)),
                                             hard_occlusions=recovering),
                      min(first.coverage, second.coverage), first.missing | second.missing)
+    # Primary-only replay: advance the world at 1x to the shared endpoint.
+    # Preflight the complete interval, so fallback never cuts mid-action.
+    primary_replay = False
+    primary_fallback = None
+    replay_transforms = {}
+    fast_world_indices = list(fast_indices)
+    if superspeed_strategy == 'primary' and fast_indices:
+        candidate_world = list(range(fast_sync_index-len(fast_indices), fast_sync_index))
+        for a, b in zip(fast_indices, candidate_world):
+            if not masks[a].any() or not masks[b].any():
+                primary_fallback = 'Primary mask missing during replay.'
+                break
+            if occluder_masks is not None and (not occluder_masks[a].any() or not occluder_masks[b].any()):
+                primary_fallback = 'Secondary mask missing during replay.'
+                break
+            if a == b:
+                replay_transforms[(a,b)] = np.eye(3)
+                continue
+            plate = recovery_plate_at(b)
+            if plate.coverage < max(.75, coverage_threshold) or np.count_nonzero(plate.missing) >= .012*h*w:
+                primary_fallback = 'Insufficient observed background for primary-only replay.'
+                break
+            am = masks[a] if occluder_masks is None else cv2.bitwise_or(masks[a], occluder_masks[a])
+            bm = masks[b] if occluder_masks is None else cv2.bitwise_or(masks[b], occluder_masks[b])
+            transform = _register_to_anchor(frames[a], frames[b], am, bm)
+            if transform is None:
+                primary_fallback = 'Camera alignment failed during primary-only replay.'
+                break
+            replay_transforms[(a,b)] = transform
+        if primary_fallback is None:
+            primary_replay = True
+            fast_world_indices = candidate_world
+            superspeed_mode = 'primary_action_replay'
+            note = ('Experimental: the world plays at 1x from a later source time; '
+                    'shadows and interactions may not match the retimed primary subject.')
+        else:
+            replay_transforms.clear()
+            note = 'Primary-only replay fell back to full-video replay: ' + primary_fallback
+        superspeed_warning = ' '.join(x for x in (superspeed_warning, note) if x)
+
+    def primary_replay_layers(a, b):
+        if a == b:
+            other = (occluder_masks[b] if occluder_masks is not None else np.zeros_like(masks[b]))
+            return frames[b].astype(np.float32), masks[a], frames[a].astype(np.float32), other
+        transform = replay_transforms[(a,b)]
+        scene = recovery_plate_at(b).image.astype(np.float32).copy()
+        other = (opponent_mask_at_source_index(b) if occluder_masks is not None else np.zeros_like(masks[b]))
+        keep = (other > 50) & (masks[b] == 0)
+        scene[keep] = frames[b][keep]
+        alpha, foreground, _ = live_recovery_at(a)
+        opacity = alpha.astype(np.float32)/255.
+        support = cv2.warpPerspective(opacity, transform, (w,h))
+        premul = cv2.warpPerspective(foreground.astype(np.float32)*opacity[:,:,None], transform, (w,h))
+        foreground = premul / np.maximum(support[:,:,None], 1e-6)
+        alpha = np.uint8(support > .5)*255
+        alpha[other > 50] = 0
+        return scene, alpha, foreground, other
+
     last_capture = None
     last_capture_time = float('-inf')
     writer = imageio_ffmpeg.write_frames(str(output), (w,h), fps=fps, pix_fmt_in='bgr24',
@@ -1145,6 +1230,7 @@ def render_selected_from_arrays(frames, masks, output, fps, *, count=8, start=No
     speed_streak = SpeedStreak(max_age=.25)
     streak_pose = np.eye(3)
     streak_previous = None
+    streak_visible_frames = 0
     try:
         writer.send(None)
         if stages is not None:
@@ -1153,58 +1239,82 @@ def render_selected_from_arrays(frames, masks, output, fps, *, count=8, start=No
             diagnostic_writer.send(None)
         for output_frame in range(output_count):
             t = output_frame / fps
-            if ending_mode == 'converge' and output_frame >= fast_first_output:
-                # Both people, hands, shadows and background come from exactly
-                # ONE actual source frame. Never call plate/flow/actor repair here.
+            if ending_mode == 'converge' and output_frame >= flash_first_output:
+                # Stable mode uses one intact source frame. The opt-in
+                # experimental mode separately samples the primary and world.
                 k = output_frame - fast_first_output
-                fast = k < len(fast_indices)
-                j = (fast_indices[k] if fast else
-                     fast_sync_index + k - len(fast_indices))
+                flashing = k < 0
+                fast = 0 <= k < len(fast_indices)
+                j = ((fast_indices[0] if fast_indices else fast_sync_index) if flashing else
+                     fast_indices[k] if fast else fast_sync_index + k - len(fast_indices))
+                world_j = (fast_world_indices[0] if flashing and fast_indices else
+                           fast_world_indices[k] if fast else j)
                 frame = frames[j]
                 alpha = masks[j]
                 opponent = (occluder_masks[j] if occluder_masks is not None
                             else np.zeros_like(alpha))
                 ribbon_view = np.zeros_like(frame)
                 canvas = frame.astype(np.float32)
+                replaying_primary = primary_replay and (fast or flashing)
+                scene_view = frame
+                if replaying_primary:
+                    scene, alpha, foreground, opponent = primary_replay_layers(j, world_j)
+                    scene_view = np.uint8(np.clip(scene,0,255))
+                    if j != world_j:
+                        matte = cv2.GaussianBlur(alpha.astype(np.float32)/255., (3,3), .65)
+                        matte[(opponent > 50) | (alpha == 0)] = 0.
+                        canvas = scene*(1-matte[:,:,None]) + foreground*matte[:,:,None]
+                no_ribbon = np.uint8(np.clip(canvas,0,255))
                 if fast:
-                    if streak_previous is not None:
-                        step = camera_step(frames[streak_previous], frame,
-                                           cv2.bitwise_or(masks[streak_previous],
-                                               occluder_masks[streak_previous] if occluder_masks is not None else np.zeros_like(alpha)))
-                        if step is None:
-                            speed_streak.clear()
-                            streak_pose = np.eye(3)
-                        else:
-                            streak_pose = step @ streak_pose
-                    speed_streak.advance(frame, alpha, streak_pose, t)
+                    # Feed all intermediate source poses into the original ribbon.
+                    # Only intact sampled frames are emitted to the video.
+                    if streak_previous is None:
+                        speed_streak.advance(frame, masks[j], streak_pose, t)
+                    else:
+                        for q in range(streak_previous+1, j+1):
+                            prev_mask = cv2.bitwise_or(masks[q-1], occluder_masks[q-1]) if occluder_masks is not None else masks[q-1]
+                            step = camera_step(frames[q-1], frames[q], prev_mask)
+                            if step is None:
+                                speed_streak.clear()
+                                streak_pose = np.eye(3)
+                            else:
+                                streak_pose = step @ streak_pose
+                            sample_time = t - (j-q)/((j-streak_previous)*fps)
+                            speed_streak.advance(frames[q], masks[q], streak_pose, sample_time)
                     ribbon, opacity, _ = speed_streak.render(frame.shape, streak_pose, t)
                     # A restrained cyan tint on the existing directional ribbon.
                     # Fade only the graphic, never blend bodies across times.
                     ribbon = .82*ribbon + .18*np.array([255., 216., 90.], np.float32)
+                    if replaying_primary and j != world_j:
+                        transform = replay_transforms[(j,world_j)]
+                        premul = cv2.warpPerspective(ribbon*opacity[:,:,None],transform,(w,h))
+                        opacity = cv2.warpPerspective(opacity,transform,(w,h))
+                        ribbon = premul / np.maximum(opacity[:,:,None],1e-6)
                     opacity *= min(1., (len(fast_indices)-k)/max(1., .20*fps))
                     protected = cv2.dilate(cv2.bitwise_or(alpha,opponent),np.ones((5,5),np.uint8))
                     opacity[protected>0] = 0.
                     canvas += opacity[:,:,None]*(ribbon-canvas)
                     ribbon_view = np.uint8(np.clip(ribbon*opacity[:,:,None],0,255))
+                    streak_visible_frames += int(np.any(opacity > .02))
                     streak_previous = j
-                raw_view = frame
+                raw_view = no_ribbon
                 if camera is not None:
                     view = camera.matrix(alpha)
                     canvas = cv2.warpAffine(canvas,view,(w,h),borderMode=cv2.BORDER_REPLICATE)
-                    raw_view = cv2.warpAffine(frame,view,(w,h),borderMode=cv2.BORDER_REPLICATE)
-                # Continue the same single pulse across the splice: peak on
-                # the first intact frame, then one-frame dissipation at 24 fps.
-                if collapse_target is not None and (k == 0 or (k == 1 and fps >= 18)):
-                    canvas = collapse_exposure(canvas, None, -1-k)
+                    raw_view = cv2.warpAffine(no_ribbon,view,(w,h),borderMode=cv2.BORDER_REPLICATE)
+                # Finish the pulse on held source pixels, before the first
+                # unflashed accelerated sample. No body layers are mixed.
+                if flashing:
+                    canvas = collapse_exposure(canvas, None, -1-(k+post_flash_frames))
                 final = np.uint8(np.clip(canvas,0,255))
                 writer.send(final)
                 if diagnostic_writer is not None:
                     diagnostic_writer.send(raw_view)
                 if stages is not None:
-                    stages.write(frame,frame,np.zeros_like(alpha),alpha,ribbon_view,final,
-                        {'mask':'Original source frame', 'saved':False,'actor_frame':j,
-                         'actor_position':float(j),'world_frame':j,'world_position':float(j),
-                         'world_recovering':False,'superspeed_recovery':fast,'echoes':[],
+                    stages.write(frame,scene_view,np.zeros_like(alpha),alpha,ribbon_view,final,
+                        {'mask':'Primary-only composite' if replaying_primary else 'Original source frame', 'saved':False,'actor_frame':j,
+                         'actor_position':float(j),'world_frame':world_j,'world_position':float(world_j),
+                         'world_recovering':False,'superspeed_recovery':fast,'flash_frame':flashing,'echoes':[],
                          'world_coverage':1.,'live_recovered_pixels':0,
                          'opponent_world_pixels':int(cv2.countNonZero(opponent)),
                          'source_contact_pixels':0,'confirmed_missing_body_pixels':0,
@@ -1362,13 +1472,15 @@ def render_selected_from_arrays(frames, masks, output, fps, *, count=8, start=No
                     layers_canvas = cv2.warpAffine(layers_canvas, view, (w,h), borderMode=cv2.BORDER_REPLICATE)
             # A single dark-to-bright impact (no repeated strobe), inspired
             # by the reference's cutaway. Independent of the recovery clock.
-            if ending_mode == 'converge' and collapse_target is not None:
+            pre_flash = False
+            if ending_mode == 'converge':
                 flash_frame = max(0, math.ceil(end*fps - 1e-8) - 1)
                 offset = flash_frame - output_frame
                 # Four frames at 24 fps; two in low-fps preview, so the
                 # pulse stays brief. Its peak is on the first raw frame.
                 flash_offsets = (0,1) if fps >= 18 else (0,)
                 if offset in flash_offsets and t > end-collapse_duration:
+                    pre_flash = True
                     energy = (cv2.warpAffine(ghost_only, view, (w,h)) if camera is not None else ghost_only)
                     pulse_offset = offset if fps >= 18 else 1
                     canvas = collapse_exposure(canvas, energy, pulse_offset)
@@ -1383,6 +1495,7 @@ def render_selected_from_arrays(frames, masks, output, fps, *, count=8, start=No
                              {'mask':'Selected SAM subject','saved':last_capture==output_frame,
                               'actor_frame':i, 'actor_position':round(position,4), 'world_frame':round(world_idx + world_fraction),
                               'world_position':round(float(world_position),4), 'world_recovering':recovering,
+                              'flash_frame':pre_flash, 'superspeed_recovery':False,
                               'echoes':[e.serial for e,*_ in visible], 'world_coverage':round(bg_coverage,3),
                               'live_recovered_pixels': int(cv2.countNonZero(recovered_live)),
                               'live_recovery_method': ('stabilized_temporal' if is_stabilized_frame and
@@ -1419,12 +1532,21 @@ def render_selected_from_arrays(frames, masks, output, fps, *, count=8, start=No
             'quiet_outro_trimmed_frames':outro_trimmed,
             'quiet_outro_trimmed_seconds':outro_trimmed/fps,
             'superspeed_requested':superspeed,
+            'superspeed_mode':superspeed_mode,
+            'superspeed_strategy_requested':superspeed_strategy,
+            'superspeed_primary_fallback':primary_fallback,
+            'superspeed_world_source_indices':fast_world_indices,
+            'superspeed_world_average_applied':((fast_sync_index-fast_world_indices[0])/len(fast_world_indices) if fast_world_indices else None),
+            'superspeed_warning':superspeed_warning,
+            'superspeed_ribbon_frames':streak_visible_frames,
+            'flash_splice_start':flash_first_output/fps if ending_mode == 'converge' else None,
+            'flash_post_frames':post_flash_frames,
             'superspeed_average_applied':((fast_sync_index-fast_indices[0])/len(fast_indices) if fast_indices else None),
             'superspeed_recovery_frames':len(fast_indices),
             'superspeed_recovery_duration':len(fast_indices)/fps,
             'superspeed_source_frames':([fast_indices[0],fast_sync_index] if fast_indices else None),
             'superspeed_source_indices':fast_indices,
-            'superspeed_recovery_start':fast_first_output/fps if ending_mode == 'converge' else None,
+            'superspeed_recovery_start':fast_first_output/fps if fast_indices else None,
             'superspeed_sync_source_time':fast_sync_index/fps if ending_mode == 'converge' else None,
             'world_recovery_end':recovery_end,
             'world_recovery_duration':recovery_duration,
@@ -1460,8 +1582,10 @@ def process_selected_activation(source, output, *, points, seed_time=0., count=8
                                 quick_preview=True, world_speed=.1, actor_speed=1., start=None, end=None,
                                 ending_mode='anime', camera_mode='original', ghost_style='anime_bold',
                                 grade_style='cinematic', clip_mode='full', world_interpolation='flow',
-                                trim_quiet_outro=False, superspeed=3.):
+                                trim_quiet_outro=False, superspeed=3., superspeed_strategy="full"):
     validate_speeds(actor_speed, world_speed, superspeed)
+    if superspeed_strategy not in {"full", "primary"}:
+        raise ValueError("Unknown superspeed strategy.")
     if extraction_model not in SAM_RESOLUTIONS:
         raise ValueError('Selected-subject world timing requires SAM 2.1 Tiny.')
     points = validate_prompt(points, seed_time)
@@ -1506,7 +1630,8 @@ def process_selected_activation(source, output, *, points, seed_time=0., count=8
                                           clip_mode=clip_mode, world_interpolation=world_interpolation,
                                           occluder_masks=opponent_masks,
                                           diagnostic_path=output / 'layers_only.mp4',
-                                          trim_quiet_outro=trim_quiet_outro,superspeed=superspeed)
+                                          trim_quiet_outro=trim_quiet_outro,superspeed=superspeed,
+                                          superspeed_strategy=superspeed_strategy)
     # Explicit-layer alternative is an OPTIONAL comparison, not a replacement.
     # It uses masks from this same SAM tracking pass. Keep real output unchanged.
     if os.getenv('TIMEWEAVE_EXPLICIT_LAYER_DIAGNOSTIC','0').lower() in {'1','true','yes'}:
@@ -1524,10 +1649,11 @@ def process_selected_activation(source, output, *, points, seed_time=0., count=8
             result['explicit_layer_diagnostic_error']=str(exc)
     # Keep the soundtrack on the actor's clock, including the normal-speed outro.
     audio_filter = []
-    if result['superspeed_recovery_frames']:
+    if result['ending_mode'] == 'converge':
         begin, finish = result['source_activation_window']
-        span = max(0., result['superspeed_recovery_start']-begin)
-        recovery = result['superspeed_recovery_duration']
+        sync = result['superspeed_sync_source_time']
+        span = max(0., result['flash_splice_start']-begin)
+        recovery = result['superspeed_recovery_duration'] + result['flash_post_frames']/fps
         tempo = math.sqrt(actor_speed)
         # Do not replay the already-heard action audio during the flash splice.
         # Pad the activation audio with silence for the brief speed segment.
@@ -1535,7 +1661,7 @@ def process_selected_activation(source, output, *, points, seed_time=0., count=8
             f'asplit=3[a][b][c];[a]atrim=end={begin},asetpts=PTS-STARTPTS[x];'
             f'[b]atrim=start={begin}:end={finish},asetpts=PTS-STARTPTS,'
             f'atempo={tempo},atempo={tempo},apad,atrim=duration={span+recovery}[y];'
-            f'[c]atrim=start={finish},asetpts=PTS-STARTPTS[z];[x][y][z]concat=n=3:v=0:a=1']
+            f'[c]atrim=start={sync},asetpts=PTS-STARTPTS[z];[x][y][z]concat=n=3:v=0:a=1']
     elif actor_speed != 1 or result['world_recovery_duration'] > 0:
         begin, finish = result['source_activation_window']
         span = (finish - begin) / actor_speed

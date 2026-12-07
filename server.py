@@ -26,6 +26,8 @@ from timeweave.independent import (
     MAX_AFTERIMAGES, process_selected_activation, validate_prompt, validate_speeds, prompt_at,
 )
 from timeweave.highlight import suggest_highlight
+from timeweave.autotune import analyze_speeds
+from timeweave.exports import export_segments
 
 logger = logging.getLogger(__name__)
 
@@ -202,10 +204,53 @@ async def subject_preview(file: UploadFile=File(None), subject_points: str=Form(
         if temp is not None:
             Path(temp.name).unlink(missing_ok=True)
 
+@app.post('/api/auto-tune')
+async def auto_tune(file: UploadFile=File(...), subject_points:str=Form('[]'), selection_time:float=Form(0),
+                    clip_mode:str=Form('full'), clip_start:float|None=Form(None), clip_end:float|None=Form(None),
+                    quick_preview:bool=Form(False)):
+    try:
+        points=decode_selection(subject_points,selection_time)
+        if clip_mode not in {'full','highlight'}: raise ValueError('Unknown clip length option.')
+        if (clip_start is None)!=(clip_end is None) or (clip_start is not None and
+                (not np.isfinite([clip_start,clip_end]).all() or clip_start<0 or clip_end<=clip_start or clip_end-clip_start>25)):
+            raise ValueError('Choose a valid clip range of up to 25 seconds.')
+        suffix=Path(file.filename or '').suffix.lower()
+        if suffix not in {'.mp4','.mov','.avi','.mkv','.webm','.m4v'}: raise ValueError('Unsupported video format.')
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            src=Path(folder)/('source'+suffix)
+            total=0
+            with src.open('wb') as dest:
+                while chunk:=await file.read(1024*1024):
+                    total+=len(chunk)
+                    if total>120*1024*1024: raise ValueError('Maximum upload size is 120 MB.')
+                    dest.write(chunk)
+            if clip_mode=='highlight' and clip_start is None:
+                clip_start,clip_end=await run_in_threadpool(suggest_highlight,src,around=selection_time)
+            if clip_start is not None:
+                if not clip_start<=selection_time<clip_end: raise ValueError('Select a frame within the clip range.')
+                chosen=Path(folder)/'clip.mp4'
+                await run_in_threadpool(quick_clip,src,chosen,start=clip_start,end=clip_end,quick=quick_preview)
+            else: chosen=src
+            result=await run_in_threadpool(analyze_speeds,chosen,points,selection_time-(clip_start or 0.),quick=quick_preview)
+            if clip_mode=='highlight':
+                result['warning']=' '.join(x for x in (result['warning'],'Highlight endpoint may change after SAM tracking; timing is an estimate.') if x)
+            return safe_json_result(result)
+    except ValueError as exc: raise HTTPException(422,str(exc)) from exc
+    except HTTPException: raise
+    except Exception as exc:
+        logger.exception('Speed analysis failed')
+        raise HTTPException(500,'Could not analyze speeds. Manual controls remain available.') from exc
+    finally: await file.close()
+
 @app.post('/api/process')
-async def process(file: UploadFile=File(...),moments:int=Form(5),style:str=Form('balanced'),threshold:float=Form(25),output_mode:str=Form('photo'),people_only:bool=Form(False),extraction_model:str=Form('default'),ending_mode:str=Form('anime'),camera_mode:str=Form('original'),ghost_style:str=Form('anime_bold'),grade_style:str=Form('cinematic'),subject_points:str=Form('[]'),selection_time:float=Form(0),world_mode:str=Form('standard'),world_speed:float=Form(.1),quick_preview:bool=Form(False),clip_mode:str=Form('full'),world_interpolation:str=Form('flow'),clip_start:float|None=Form(None),clip_end:float|None=Form(None),actor_speed:float=Form(1.0),trim_quiet_outro:bool=Form(False),superspeed:float=Form(3.0)):
+async def process(file: UploadFile=File(...),moments:int=Form(5),style:str=Form('balanced'),threshold:float=Form(25),output_mode:str=Form('photo'),people_only:bool=Form(False),extraction_model:str=Form('default'),ending_mode:str=Form('anime'),camera_mode:str=Form('original'),ghost_style:str=Form('anime_bold'),grade_style:str=Form('cinematic'),subject_points:str=Form('[]'),selection_time:float=Form(0),world_mode:str=Form('standard'),world_speed:float=Form(.1),quick_preview:bool=Form(False),clip_mode:str=Form('full'),world_interpolation:str=Form('flow'),clip_start:float|None=Form(None),clip_end:float|None=Form(None),actor_speed:float=Form(1.0),trim_quiet_outro:bool=Form(False),superspeed:float=Form(3.0),superspeed_strategy:str=Form('full'),export_mode:str=Form('combined')):
+    if export_mode not in {'combined','ghost','speed','both'} or (export_mode != 'combined' and (world_mode!='independent' or ending_mode!='converge')):
+        raise HTTPException(400,'Separate exports require independent Snap-back mode.')
     if output_mode not in {'photo','video','activation','both'}:
         raise HTTPException(400,'Unknown output mode')
+    if superspeed_strategy not in {'full','primary'}:
+        raise HTTPException(400,'Unknown superspeed strategy')
     if world_mode not in {'standard', 'independent'}:
         raise HTTPException(400,'Unknown world timing mode')
     if clip_mode not in {'highlight','full'}:
@@ -271,10 +316,13 @@ async def process(file: UploadFile=File(...),moments:int=Form(5),style:str=Form(
                 extraction_model=extraction_model, quick_preview=quick_preview,
                 world_speed=world_speed,actor_speed=actor_speed,ending_mode=ending_mode,camera_mode=camera_mode,
                 ghost_style=ghost_style,grade_style=grade_style,clip_mode=clip_mode,
-                world_interpolation=world_interpolation,trim_quiet_outro=trim_quiet_outro,superspeed=superspeed)
+                world_interpolation=world_interpolation,trim_quiet_outro=trim_quiet_outro,superspeed=superspeed,superspeed_strategy=superspeed_strategy)
         else:
             result=await render_job(chosen,jobdir,moments,style,threshold,output_mode,people_only,
                                     extraction_model,ending_mode,camera_mode,ghost_style,grade_style)
+        if export_mode != 'combined':
+            result['exports']=await run_in_threadpool(export_segments,jobdir,result,export_mode)
+        result['export_mode']=export_mode
         result['quick_preview']=quick_preview
         result['clip_mode']=clip_mode
         result['auto_highlight']=auto_highlight

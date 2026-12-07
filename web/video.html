@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Time Weaving | Motion trail video</title><link rel="stylesheet" href="/web/style.css?v=6.1">
+<title>Time Weaving | Motion trail video</title><link rel="stylesheet" href="/web/style.css?v=6.6">
 </head>
 <body><main class="wrap video-studio">
 <header class="topbar"><strong class="wordmark">Time Weaving</strong><a class="secondary-btn" href="/web/index.html">Photo studio</a></header>
@@ -27,15 +27,19 @@
   <p class="inspect-note" id="selectionStatus" aria-live="polite">Choose the primary subject first.</p>
 </div>
 <div class="section-label spacing-top">03 / Motion settings</div>
+<button type="button" class="secondary-btn" id="autoTune" disabled>Auto-tune speeds (experimental)</button>
+<p class="inspect-note" id="autoTuneStatus" aria-live="polite">Optional: suggest speeds from action length and tracked motion. You can override them.</p>
 <label class="control-label" for="actorSpeed">Primary subject speed (×)<input id="actorSpeed" type="number" min="0.25" max="4" step="any" value="1" required></label>
 <input class="speed-range" id="actorSpeedRange" type="range" min="0.25" max="4" step="0.05" value="1" aria-label="Primary subject speed">
 <p class="inspect-note speed-note">1× = normal playback. Higher values make the primary subject move faster.</p>
 <label class="control-label" for="worldSpeed">World speed (×)<input id="worldSpeed" type="number" min="0" max="1" step="any" value="0.1" required></label>
-<input class="speed-range" id="worldSpeedRange" type="range" min="0" max="1" step="0.05" value="0.1" aria-label="World speed including secondary object">
+<input class="speed-range" id="worldSpeedRange" type="range" min="0" max="1" step="0.005" value="0.1" aria-label="World speed including secondary object">
 <p class="inspect-note speed-note">0× freezes the world; 0.1× is ten times slower. The optional secondary object follows this same speed.</p>
-<label class="control-label" for="superspeed">Superspeed recovery (×)<input id="superspeed" type="number" min="1.5" max="6" step="any" value="3" required></label>
-<input class="speed-range" id="superspeedRange" type="range" min="1.5" max="6" step="0.1" value="3" aria-label="Superspeed recovery">
-<p class="inspect-note speed-note">Target average playback speed after the flash. Higher values shorten the recovery; playback eases back toward 1×. Short clips may limit the achieved speed.</p>
+<label class="control-label" for="superspeed">Superspeed replay (×)<input id="superspeed" type="number" min="1.5" max="6" step="any" value="3" required></label>
+<input class="speed-range" id="superspeedRange" type="range" min="1.5" max="6" step="0.05" value="3" aria-label="Superspeed replay">
+<p class="inspect-note speed-note">After the flash, replay the complete selected action at this target average speed, then ease back to 1×. Higher values shorten the replay; very short actions may limit the achieved speed.</p>
+<label class="control-label" for="superspeedStrategy">Superspeed mode <select id="superspeedStrategy"><option value="full" selected>Full video (stable)</option><option value="primary">Primary only (experimental)</option></select></label>
+<p class="inspect-note speed-note">Primary only keeps the world at 1×, but may show shadow or interaction mismatches. Falls back to full video if tracking or background reconstruction is unreliable.</p>
 <div class="speed-feedback" id="speedFeedback" aria-live="polite"></div>
 <button type="button" class="secondary-btn" id="resetSpeeds">Reset speeds</button>
 <label class="control-label" for="count">Maximum afterimages <output id="countLabel">24</output></label>
@@ -51,6 +55,8 @@
 <label for="clipEnd">Clip end (source seconds, optional)</label><input id="clipEnd" type="number" min="0" step="0.1" placeholder="e.g. 5.5">
 <p class="inspect-note">Fill both fields to process a range. Select the primary subject within that range. Leave Quick preview off for final export.</p>
 </details>
+<label class="control-label" for="exportMode">Output <select id="exportMode"><option value="combined">Combined Sandevistan</option><option value="ghost">Ghost activation only</option><option value="speed">Superspeed only</option><option value="both">Both effects (separate videos)</option></select></label>
+<p class="inspect-note">Separate exports split the combined render after the flash. Superspeed contains the replay only, without the normal outro.</p>
 <button class="primary" disabled id="generate">Generate video</button></fieldset>
 <p class="status" id="status" aria-live="polite">Upload a clip or load the sample runner.</p></form>
 <section class="panel"><h2>Your video</h2>
@@ -59,6 +65,10 @@
 <video style="width:100%;background:#0b1417" controls playsinline id="preview"></video>
 <p class="output-actions"><a hidden class="download-btn" id="download" download="time_weaving_activation.mp4">Download MP4</a> <button hidden type="button" class="secondary-btn" id="inspectHere">Inspect frame</button></p>
 <p id="renderSummary" class="inspect-note" hidden></p>
+<div id="separateExports" hidden>
+<div id="ghostExport" hidden><h3>Ghost activation</h3><video id="ghostVideo" controls playsinline style="width:100%"></video><p><a id="ghostDownload" class="download-btn" download="ghost_activation.mp4">Download ghost activation</a></p></div>
+<div id="speedExport" hidden><h3>Superspeed replay</h3><video id="speedVideo" controls playsinline style="width:100%"></video><p><a id="speedDownload" class="download-btn" download="superspeed.mp4">Download superspeed</a></p></div>
+</div>
 </div>
 <details id="layersOnlyOutput" class="advanced" hidden><summary>Diagnostic: two timelines without afterimages</summary>
 <p class="inspect-note">Compare the retimed layers before the trail is added.</p>
@@ -135,7 +145,7 @@
                 <h3>Afterimages / streak</h3><p>Distinct subject poses build the trail, followed by a brief superspeed ending.</p>
                 <details class="flow-method">
                     <summary>Pose sampling and optical flow</summary>
-                    <p>Activation accumulates distinct, textured poses. The first saved pose remains visible throughout the buildup; at the end, ghosts snap back into the final subject pose. After the flash, the superspeed segment uses intact source frames and a subtle colored streak.</p>
+                    <p>Activation accumulates distinct, textured poses. The first saved pose remains visible throughout the buildup; at the end, ghosts snap back into the final subject pose. After the flash, the complete selected action is replayed using intact source frames and a colored motion streak, then the original outro resumes.</p>
                 </details>
             </div>
         </li>
@@ -153,4 +163,4 @@
 </div>
 <div id="flowMedia" hidden></div>
 </details>
-</main><script src="/web/inspection.js?v=6.1"></script><script src="/web/video-flow.js?v=6.1"></script><script src="/web/subject-picker.js?v=6.1"></script><script src="/web/video.js?v=6.1"></script></body></html>
+</main><script src="/web/inspection.js?v=6.6"></script><script src="/web/video-flow.js?v=6.6"></script><script src="/web/subject-picker.js?v=6.6"></script><script src="/web/video.js?v=6.6"></script></body></html>

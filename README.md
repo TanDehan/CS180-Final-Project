@@ -1,6 +1,27 @@
 # Time Weaving | Motion Story
 
-Time Weaving is a local computer vision project for turning a short video of one moving subject into a motion trail video or a single photograph. The **Motion Trail Video** studio generates **two downloadable MP4 outputs from a single upload**: **Activation** creates a half-speed video with persistent, detailed colored copies of distinct poses, a lime/mint split-toned scene, and a 1.12× subject-follow camera crop; **Superspeed** preserves original colors and playback timing, drawing only one diffused streak along the path that contracts inward at the end. Each result has its own interactive processing breakdown and frame inspector. The **Photo Studio** produces a PNG that combines selected moments and lets you compare them with evenly spaced poses.
+Time Weaving is a local computer vision project inspired by the Sandevistan effect in *Cyberpunk: Edgerunners*. It transforms ordinary video into a sequence where a selected subject moves independently of a slowed environment, leaving persistent blue afterimages that collapse into a flash before a superspeed replay returns the scene to normal playback.
+
+The project began as automated chronophotography: selecting representative poses from a video and compositing them into a single motion-story image. It now includes two interactive studios:
+
+- **Motion Trail Video:** generates a complete Sandevistan-inspired video, with adjustable speeds, adaptive ghost selection, optional automatic speed recommendations, separate effect exports and processing diagnostics.
+- **Photo Studio:** generates a still-image composition and compares optimized moment selection with fixed-interval sampling.
+
+Our contribution is the integration of subject tracking, background reconstruction, independent temporal sampling, adaptive pose selection and occlusion-aware compositing into a semi-automated workflow. Unlike a conventional editing workflow that requires configuring masks, duplicated layers and timing individually, the user selects the subject and a few parameters; the application handles the effect sequence. We do not claim to invent the individual computer vision algorithms or outperform professional visual effects tools.
+
+## Current version (v6.6)
+
+| Feature | Behavior |
+| --- | --- |
+| Primary subject | Required, selected using points and tracked with SAM 2.1 Tiny |
+| Secondary object | Optional; tracked separately for occlusion protection and follows the world speed during activation |
+| Speed selection | Manual controls or optional Auto-tune recommendations (experimental) |
+| Afterimages | Adaptive, persistent, textured blue/cyan poses; up to 24 |
+| Activation look | Green environment with the live primary subject kept visually distinct |
+| Deactivation | Ghost collapse, flash, accelerated replay, normal outro |
+| Superspeed mode | Full video (default) or Primary only (experimental) |
+| Output | Combined video, ghost activation, superspeed replay, or both effects as separate files |
+| Diagnostics | Synchronized processing stages, detailed frame inspector and a two-timeline video without ghosts |
 
 ## Quick start
 
@@ -27,19 +48,7 @@ python run.py
 
 `SAM2_BUILD_CUDA=0` skips compiling SAM’s optional CUDA extension. SAM uses CUDA when available and CPU otherwise.
 
-Open [Motion Trail Video](http://127.0.0.1:8000/), select **Use sample runner**, then **Generate both videos**. The sample switches the subject setting to **Moving object**. Choose **Photo studio** in the header to open the still-image workflow.
-
-If port 8000 is occupied, run `python -m uvicorn server:app --host 127.0.0.1 --port 8001` and open [the app on port 8001](http://127.0.0.1:8001/).
-
-### Extraction options
-
-| Extraction option | How it works |
-| --- | --- |
-| **Standard** with **Moving object** | Background subtraction finds the dominant moving region. GrabCut refines its boundary when there is enough evidence. MediaPipe can refine the cutout if it detects a person. |
-| **Standard** with **Person only** | MediaPipe Pose supplies body landmarks and a person mask. GrabCut and guided filtering refine the cutout. **Person only** is the default for uploads. |
-| **SAM 2.1 Tiny (Fast)** or **Full resolution** | The motion mask supplies a bounding-box prompt, and SAM tracks the subject across frames. Fast uses 512 × 512 internally. Full resolution uses 1024 × 1024. Both use the same output size and frame rate. **Person only** uses MediaPipe to confirm the subject before SAM tracks it. |
-
-Download Meta’s checkpoint to use either SAM preset:
+Download the SAM 2.1 Tiny checkpoint before rendering video:
 
 ```sh
 python -c "from pathlib import Path; Path('models').mkdir(exist_ok=True)"
@@ -48,30 +57,157 @@ curl -fL https://huggingface.co/facebook/sam2.1-hiera-tiny/resolve/main/sam2.1_h
 
 Use `curl.exe` for the download in PowerShell. CPU renders can take several minutes. Set `TIMEWEAVE_SAM_CHECKPOINT` if the checkpoint is stored elsewhere.
 
+Open [Motion Trail Video](http://127.0.0.1:8000/) and upload an original clip, or select **Use sample runner** if the bundled sample is available. Choose **Photo studio** in the header to open the still-image workflow.
+
+If port 8000 is occupied, run `python -m uvicorn server:app --host 127.0.0.1 --port 8001` and open [the app on port 8001](http://127.0.0.1:8001/).
+
 ## Motion Trail Video
 
-In **Independent World**, click the person to track and enter separate playback speeds for activation. The actor accepts **0.25×–4×** and the scenery accepts **0×–1×**, including decimal values. For example, **2× actor / 0.1× scenery** plays the selected action in half the time while the rest of the scene advances one tenth of a source second per output second. Set scenery to **0** to freeze it. The soundtrack follows the actor’s timing.
+### Generate a video
 
-1. Upload an original video or choose **Use sample runner**. Select **Trail subject**, **Extraction model**, and the pose-sampling detail level (2–16).
-2. Press **Generate both videos**. The server produces **two independent results from the same original upload**, not two variations of a retimed output:
-   - **Activation (`activation.mp4`):** the middle section slows to half speed; lime/mint grading separates background and live subject. Detailed, tinted afterimages persist throughout activation, and a 1.12× virtual camera follows the subject.
-   - **Superspeed (`superspeed.mp4`):** the original frame timing, natural scene colors, and original audio (when present) are retained. Only **one soft, directional streak** made from the subject's original colors is drawn along the path, with no identifiable copied faces, hands, or limbs. The streak accelerates inward and contracts at the end. **No slow motion or camera-follow zoom.**
-3. The page shows **two players and two separate Download MP4 buttons**, plus a frame-inspection button for each result. The server terminal announces rendering stages **1/2** and **2/2**. Processing of the two versions is sequential; choosing SAM means its model is run once per output, which can be slow on a CPU.
+1. Upload an original video or load the sample runner. Choose a selection frame near the start of the action.
+2. Click **Primary subject (+)** and place one or more points on the subject receiving the effect. Optionally choose **Secondary object (optional) (−)** and mark another object, such as a second person or a ball. Ordinary clicks add points in either mode (up to 16 total); no Shift key is needed. Changing the selection frame clears the points.
+3. Use **Preview masks** to check the selection. **Clear secondary** removes only the optional object; **Clear all** resets both.
+4. Set the speeds manually or click **Auto-tune speeds (experimental)**. Choose the maximum number of afterimages and the superspeed mode.
+5. Choose an output option and press **Generate video**. Download the result or open its processing breakdown and frame inspector.
 
-**Speed note:** Activation's FFmpeg interpolation now defaults to the fast `blend` method, rather than CPU-intensive motion-compensated `mci`. If higher-quality optical-flow interpolation is worth the additional computation, set `TIMEWEAVE_INTERPOLATION=mci` before launching. Use `TIMEWEAVE_INTERPOLATION=dup` for the fastest, less-smooth frame duplication. A CUDA-enabled PyTorch install accelerates SAM, but does not accelerate this FFmpeg filter.
+The optional secondary object is not required for rendering. Its purpose is to help protect another moving object during compositing, rather than grant it a separate Sandevistan effect.
 
-The renderer estimates camera motion using Lucas–Kanade feature tracking and a RANSAC similarity transform. A pixel-wise median of aligned frames estimates the background. Strong and weak motion thresholds locate the subject, while a brightness and color comparison suppresses likely shadows. The selected extraction method refines the cutout.
+### Motion settings
 
-In Activation, the renderer captures a distinct pose only when sufficient shape/position changes have occurred and enough time has passed, retaining original RGB textures and their own green-to-blue tint. Saved poses stay anchored as they accumulate. In the final part of activation (up to 0.8 seconds), capture stops and the poses travel toward the live subject. They hold their opacity and contract behind the subject as they arrive. The activation look is composited before restoring a separately mint-graded live subject, then the final composite is cropped around a smoothed tracked center. A slight zoom cannot reveal scenery beyond the source frame, so the missing margins are edge-extended when the actor reaches an edge. In Superspeed, the renderer uses moving-subject color samples to draw and blur a single world-aligned ribbon; it never uses distinct full-body pose silhouettes. At the end, the ribbon contracts toward the live subject while the underlying footage remains unchanged. A peak afterimage count is only relevant to Activation.
+| Control | Range | Default | Purpose |
+| --- | --- | --- | --- |
+| Primary subject speed | 0.25×–4× | 1× | Playback rate of the selected subject during activation |
+| World speed | 0×–1× | 0.1× | Playback rate of the environment and optional secondary object; 0× freezes the world |
+| Superspeed replay | 1.5×–6× | 3× | Target average replay speed after the flash |
+| Maximum afterimages | 2–24 | 24 | Upper bound, not a guaranteed number of ghosts |
 
-### Output files and API
+At the default speeds, the primary subject moves ten times faster **relative to the world**, while its source motion remains at normal speed. The superspeed setting is a target average, not a constant instantaneous playback rate. Available frames and the ease-out to 1× can affect the achieved speed; review the render summary.
 
-Under `outputs/<job_id>/`, the two video files are `activation.mp4` and `superspeed.mp4`; their inspection videos are `activation_stages.mp4` and `superspeed_stages.mp4`. In API requests use `output_mode=both`. The response includes `outputs.activation` and `outputs.superspeed`, each with its own `video`, `duration`, `fps`, and `inspection` data. `output_mode=activation` and `output_mode=video` are still accepted for single-output API clients. `output_mode=photo` is unchanged.
+**Auto-tune speeds (experimental).** The button estimates action length and tracks image features near the clicked primary-subject points using Lucas–Kanade optical flow. Median dense Farnebäck flow provides a coarse estimate of scene motion to subtract from the tracked displacement. The heuristic recommends a primary speed based mainly on action duration, limits acceleration for fast motion, sets world speed to one tenth of primary speed, and chooses a superspeed multiplier targeting a visible replay of approximately 0.9–1.4 seconds. It uses the scheduler to estimate replay duration. If point tracking is unreliable, it falls back to duration-based suggestions. This lightweight analysis does not run SAM, independently optimize background speed, or guarantee cinematic quality. All three recommendations remain editable. Automatic highlight boundaries may change after SAM tracking.
+
+### Superspeed modes
+
+| Mode | Behavior | Trade-off |
+| --- | --- | --- |
+| **Full video (stable)** | Replays the complete selected action using accelerated original frames, adds a primary-subject motion ribbon, then resumes the original outro. | Both the primary subject and world accelerate during replay; their original interactions, shadows and reflections remain consistent within each frame. The action may visibly replay. |
+| **Primary only (experimental)** | Retimes the primary subject at superspeed while advancing the world at approximately 1× toward a shared endpoint. | May introduce occlusion, shadow and interaction mismatches. Falls back to full-video replay when tracking or reconstruction checks fail. |
+
+Full video is the recommended default. The four-frame flash at 24 fps conceals the transition to the replay. Replay frames are scheduled separately after the flash so that the acceleration is visible rather than consumed by the transition. The scheduler dynamically adjusts the number of samples to action length and requested speed, targeting at least 0.25 seconds of replay when enough source frames exist, and eases back toward 1×.
+
+### Output options
+
+| Option | Downloadable result |
+| --- | --- |
+| Combined Sandevistan (default) | `trail.mp4` — normal lead-in, activation, collapse, flash, superspeed and normal outro |
+| Ghost activation only | `ghost_activation.mp4` — lead-in, activation, collapse and flash |
+| Superspeed only | `superspeed.mp4` — post-flash replay, without the normal outro |
+| Both effects (separate videos) | Both segment files above, for optional external editing |
+
+All output modes use the same combined render. Separate files are exported at the flash/replay boundary without repeating SAM tracking; the combined preview remains available for inspection. If the selected action is too short to generate replay frames, the application reports that the superspeed export is unavailable. Manual editing is optional, not required to create the combined effect.
+
+### Advanced settings
+
+- **SAM model resolution:** Fast (512 × 512) or Full resolution (1024 × 1024). These are internal segmentation resolutions, not output video dimensions.
+- **World interpolation:** Optical flow (smooth) or Sampled frames (fast).
+- **Clip length:** Full video (up to 25 seconds) or Automatic action highlight (approximately 5 seconds). Optional clip start/end values select a source range; the selection frame must lie within it.
+- **Trim quiet ending:** Optionally removes up to 0.5 seconds of stationary outro.
+- **Quick preview:** 360-pixel maximum dimension and up to 12 fps. Leave disabled for final exports (640-pixel maximum dimension and up to 24 fps in the selected-subject pipeline).
+
+## Computer vision methodology
+
+The following diagram describes the conceptual pipeline. Background alignment, interpolation and mask recovery are conditional: they are used when the scene and available observations require them.
+
+```mermaid
+flowchart TD
+    A[Input video + subject selection] --> B[SAM 2.1 segmentation and tracking]
+    B --> C[Background reconstruction]
+    B --> D[Subject mask refinement]
+    C --> C1[ORB / RANSAC homography / warping / temporal median / inpainting]
+    D --> D1[Morphology / Lucas-Kanade / RANSAC affine alignment / temporal recovery]
+    C1 --> E[Independent temporal sampling + Farneback optical flow]
+    D1 --> E
+    E --> F[Adaptive ghost selection: IoU, displacement, silhouette change]
+    F --> G[Protected alpha compositing + color grading]
+    G --> H[Ghost collapse + flash + superspeed replay]
+    H --> I[Final video / separate exports]
+```
+
+### 1. Subject segmentation and tracking
+
+SAM 2.1 Tiny uses the selected points to identify and propagate a primary-subject mask across frames. When a secondary object is selected, a separate object ID is tracked in the same pass. These masks identify visible subject pixels and support independent temporal sampling and protection of the secondary object. Without a secondary selection, the single-object tracking path is used.
+
+Our initial background-subtraction approach worked for simple, stationary scenes but had difficulty distinguishing interacting subjects. Point-prompted SAM allows the user to identify the intended object rather than relying on the dominant moving component.
+
+### 2. Background reconstruction
+
+Moving the primary subject independently exposes scenery that was hidden in the original frame. We reconstruct a clean background plate from actual observations in other frames:
+
+- Detect ORB features outside excluded foreground regions and match binary descriptors using Hamming distance and ratio filtering.
+- Estimate a homography with RANSAC to reject inconsistent correspondences; check alignment quality before accepting the transformation.
+- Warp neighboring frames into the target frame's coordinates. For an already aligned fixed-camera shot, skip unnecessary registration.
+- Estimate hidden background pixels with a temporal median of valid observations. Search a wider range when local coverage is insufficient, and use Telea inpainting for small remaining holes.
+
+The reconstructed plate is used to remove the primary subject from the slowed-world frame without duplicating its old position. Other objects should remain in the world layer. If reconstruction coverage is too low, the renderer can fall back to synchronized world timing rather than produce unreliable independent layers.
+
+### 3. Occlusion-aware subject mask refinement
+
+When a puncher's hand covers the primary subject, a visible-region segmentation mask may correctly omit the hidden pixels. Sampling the people at different timestamps can expose that missing region, creating a hole or a false limb. This is a temporal compositing problem, not necessarily a SAM prediction error.
+
+We use morphological operations to propose small missing regions, Lucas–Kanade feature tracking and RANSAC-based affine estimation to align neighboring subject observations, and connected-component and appearance checks to accept only supported repair patches. The stabilized repair method limits recovered regions to at most 12% of the visible subject's mask area. A simpler recovery path also requires agreement between multiple aligned observations.
+
+The renderer protects the secondary object at its world timestamp, the live primary subject and source-contact regions when painting ghosts. Strongly occluded candidates may be skipped when reliable recovery is not possible. The method mitigates occlusion artifacts but does not reconstruct arbitrary hidden body parts.
+
+### 4. Independent temporal sampling
+
+During activation, each layer samples the source on its own clock. In the ideal unclamped case, for elapsed output time `dt` after activation begins at `t0`:
+
+```text
+primary source time = t0 + primary_speed * dt
+world source time   = t0 + world_speed   * dt
+```
+
+For example, at 1× primary and 0.1× world speed, two output seconds correspond to two seconds of primary-subject motion but only 0.2 seconds of world motion. The secondary object follows the world clock. Bidirectional Farnebäck optical flow interpolates intermediate world frames in smooth mode, with consistency checks to mitigate artifacts; sampled-frame mode is available for speed.
+
+### 5. Adaptive ghost generation
+
+Instead of saving a pose at every fixed interval, the renderer evaluates silhouette overlap, centroid displacement, shape change and the time since the previous capture. Intersection over Union (IoU) measures the overlap between two masks:
+
+```text
+IoU(A, B) = area(A intersect B) / area(A union B)
+```
+
+Candidates with IoU at or above 0.68 against either of the two most recent ghosts are rejected by the distinctness filter. The trail also filters poses with insufficient movement or unreliable occlusion. Accepted poses retain their textures and receive blue/cyan styling. They persist through activation, subject to visibility and occlusion, until the collapse. The maximum-afterimages setting caps the number of saved poses rather than forcing a fixed number of captures.
+
+### 6. Compositing, collapse and superspeed
+
+Protected alpha blending combines the reconstructed world, textured ghosts and live subjects. Feathered mask boundaries help reduce harsh cutout edges. A green color grade distinguishes the slowed world, while overlapping ghosts are assigned disjoint pixel ownership to reduce excessive color buildup. Secondary-object pixels are protected or restored where appropriate.
+
+At deactivation, the ghosts converge toward the primary subject, followed by a brief dark-to-bright flash. The default superspeed stage uses intact original frames and a colored ribbon derived from the primary subject's trajectory. This preserves the relationships between people and their shadows during the replay. The scheduler returns the video to normal playback at the original action endpoint.
+
+Earlier attempts at independent recovery produced floating hands and distorted limbs. Full-video replay deliberately trades independent superspeed control for scene consistency. Primary-only replay remains an experimental alternative.
 
 ### Inspect the render
 
-- **How your motion trail was made** shows six synchronized stages from the rendered upload. Scrub the shared timeline to compare the source frame, aligned background, motion mask, subject cutout, afterimages, and final composite. Expand a method note to see how that stage works. The cutout note describes the extraction method used and the status of the displayed frame. The final composite stage shows the follow-camera crop only in Activation; extraction stages remain in original image coordinates.
-- **Inspect this frame** opens the detailed nine-stage inspector at the current preview time. It includes the person probability or SAM mask, live protection mask, and protection overlay. Zoom in or select an afterimage timestamp to inspect the pose that produced it. Both views use the output timeline, including half-speed sections.
+- **How your motion trail was made:** Six synchronized processing stages show the source, reconstructed background, mask, subject cutout, afterimages and final composite. Expand the method notes and scrub the timeline to compare stages.
+- **Inspect frame:** Detailed nine-stage inspection includes segmentation and protection masks, overlays, zoom and saved-pose timestamps.
+- **Diagnostic: two timelines without afterimages:** Shows the independently timed layers without the ghost trail, helping isolate segmentation and compositing problems.
+- **Render summary:** Reports actual and requested playback speeds, replay duration and warnings, including reconstruction and superspeed fallback conditions.
+
+## Evaluation and limitations
+
+We tested the combined effect and separate video exports on real punching and basketball-dodging footage using Auto-tune and Full video superspeed. These are qualitative examples of the workflow across different scenes; they do not establish that automatic tuning outperforms manually chosen speeds or that the method works for all videos.
+
+| Challenge | Mitigation / remaining limitation |
+| --- | --- |
+| Overlapping subjects and missing limbs | Separate SAM tracking, conservative temporal repair and protected compositing reduce artifacts. Heavy occlusion can still leave holes, duplicated fragments or skipped ghost poses. |
+| Moving camera | ORB/RANSAC alignment helps with gentle pans. Strong parallax or inadequate visible background can make reconstruction unreliable. |
+| Shadows and reflections | Not explicitly decomposed into subject-associated layers. They may be inconsistent during independent retiming. |
+| Superspeed synchronization | Full-video replay preserves real interactions but accelerates the entire scene and can visibly repeat the action. Primary-only replay is experimental. |
+| Auto-tune | A conservative motion/duration heuristic; weak tracking triggers a duration-only fallback. Artistic quality remains subjective. |
+| Small or fast-moving objects | Optional secondary-object tracking helps, but small objects and crossing trajectories may still cause segmentation or depth-ordering errors. |
+
+Short clips with a steady camera, full-body framing, distinct motion paths and visible background generally work best. Future work includes shadow/reflection-aware layer decomposition, stronger occlusion handling, and controlled evaluations of adaptive versus fixed sampling and automatic versus manual speed settings.
 
 ## Photo Studio
 
@@ -81,13 +217,31 @@ Photo Studio is the original Mode A implementation. It estimates a static backgr
 
 ## Inputs and local files
 
-- Both studios work best with one clearly separated moving subject and a short clip, ideally 5–15 seconds. Use a fixed camera for Photo Studio. Motion Trail Video can handle gentle pans when enough background stays visible. Strong parallax, low light, busy backgrounds, and multiple crossing subjects can degrade extraction.
-- The upload limit is 120 MB. The app accepts MP4, MOV, AVI, MKV, WEBM, and M4V. H.264 MP4 is a good starting point when a codec gives trouble. Processing uses up to 25 seconds of source footage and a maximum working width of 640 pixels. Video output runs at up to 30 fps and includes AAC audio when present.
-- Uploads and outputs stay under `outputs/<job_id>/` on the computer running the app. **Clear** in Photo Studio deletes its current job. The video page removes the previous job (both outputs) after a successful rerender. A downloaded copy is stored wherever the browser saves it.
+- Recommended input: short original footage, ideally 5–15 seconds, with a clearly identifiable primary subject. Use a fixed camera for Photo Studio; the video studio supports steady shots and gentle pans when enough background remains visible.
+- Upload limit: 120 MB. Accepted formats: MP4, MOV, AVI, MKV, WEBM and M4V. H.264 MP4 is recommended if a codec causes trouble.
+- The selected-subject renderer processes up to 25 seconds, with a maximum working dimension of 640 pixels and up to 24 fps (or 360 pixels and 12 fps in Quick preview).
+- Source audio, when present, is retimed with the primary-subject clock; the replay may be silent to avoid repeating action audio. Segment exports inherit the combined render's audio rather than remixing it independently.
+- Uploads and generated files stay under `outputs/<job_id>/`. A successful rerender removes the previous job from the video interface. Download results you want to retain. Keep local model checkpoints, virtual environments, personal footage and generated outputs out of Git.
+
+### Output files and API
+
+The main video pipeline writes `trail.mp4`, `stages.mp4` and `layers_only.mp4` under `outputs/<job_id>/`, plus the requested separate MP4 segments.
+
+| Endpoint | Purpose |
+| --- | --- |
+| `POST /api/subject-preview` | Preview selected subject masks |
+| `POST /api/auto-tune` | Estimate speed settings from an uploaded clip and selection |
+| `POST /api/process` | Render a video or photo |
+| `POST /api/demo` | Render the bundled sample for legacy video/photo workflows |
+| `DELETE /api/results/{job_id}` | Delete a local render job |
+
+The current video interface sends `output_mode=activation`, `world_mode=independent`, `ending_mode=converge`, `extraction_model=sam_fast` (or `sam`), and the `subject_points`, `selection_time`, `actor_speed`, `world_speed`, `superspeed`, `superspeed_strategy` and `export_mode` fields. `superspeed_strategy` accepts `full` or `primary`; `export_mode` accepts `combined`, `ghost`, `speed` or `both`. The response includes the main `video`, `fps`, `duration`, `inspection` data and, if requested and available, `exports.ghost` and/or `exports.speed` with segment filenames and frame counts. The legacy `output_mode=both` is a different rendering path; it is not the current separate-export option. Photo Studio continues to use `output_mode=photo`.
+
+See [FastAPI's interactive documentation](http://127.0.0.1:8000/docs) while the server is running for the full request schema.
 
 ## CLI, tests, and evaluation
 
-Run these commands from the repository root in the activated environment. The first produces still-image output from the bundled six-second synthetic runner. The benchmark produces `outputs/demo_benchmark.csv` with overlap, pose spread, and coverage metrics across the three styles and several moment counts.
+Run these commands from the repository root in the activated environment. The sample-based commands require the original bundled assets and benchmark scripts. The first produces still-image output from the bundled six-second synthetic runner. The benchmark produces `outputs/demo_benchmark.csv` with overlap, pose spread, and coverage metrics across the three styles and several moment counts.
 
 ```sh
 python -m timeweave assets/demo_runner.mp4 --output outputs/my_result --moments 5 --style balanced
@@ -97,6 +251,14 @@ python -m pytest tests -q
 ```
 
 The synthetic runner has deliberately uneven movement. Its measurements illustrate how timestamp selection affects the composition. Viewer preferences and performance on real footage require separate evaluation. [Sample generator](generate_demo.py)
+
+For the v6.6-specific speed recommendation, export and scheduler regression tests:
+
+```sh
+python -m pytest tests/test_optional_features.py tests/test_dynamic_superspeed_schedule.py tests/test_primary_superspeed.py -q
+```
+
+These tests cover scheduling and export behavior, including synthetic rendering; they are not a substitute for testing real SAM masks and evaluating visual quality.
 
 ### DAVIS 2017
 
@@ -112,18 +274,31 @@ The adapter selects one annotated object by palette ID. It uses the supplied mas
 
 | Path | Contents |
 | --- | --- |
-| [`run.py`](run.py) and [`server.py`](server.py) | Local server and upload, render, and result endpoints |
-| [`timeweave/`](timeweave/) | Video tracking, compositing, inspection, and photo selection |
-| [`web/`](web/) | Both studios, frame inspector, and generation flow |
-| [`assets/`](assets/) | Synthetic runner, panning input, and earlier rendered examples |
-| [`scripts/`](scripts/) and [`tests/`](tests/) | Benchmarks, DAVIS adapter, and automated tests |
-| [`docs/`](docs/) | Course proposal, report draft, and presentation outline |
-
-For API clients, `POST /api/process` accepts an upload and `POST /api/demo` renders the bundled runner. Use `output_mode=photo`, `video`, or `activation`. Video clients can set `extraction_model=default`, `sam_fast`, or `sam`, and `people_only=true` to require person confirmation. The API defaults to `photo` and `people_only=false`. With the server running, [FastAPI’s interactive documentation](http://127.0.0.1:8000/docs) lists the request fields and endpoints.
+| [`run.py`](run.py), [`server.py`](server.py) | Local server, uploads, mask previews, speed recommendations and rendering endpoints |
+| [`timeweave/independent.py`](timeweave/independent.py) | Main independent-timeline renderer, clean plates, compositing and superspeed scheduling |
+| [`timeweave/sam.py`](timeweave/sam.py) | SAM 2.1 subject tracking |
+| [`timeweave/stabilized_cutout.py`](timeweave/stabilized_cutout.py) | Conservative temporal mask repair |
+| [`timeweave/echo.py`](timeweave/echo.py), [`timeweave/effects.py`](timeweave/effects.py) | Adaptive afterimage selection and rendering effects |
+| [`timeweave/autotune.py`](timeweave/autotune.py) | Optional motion/duration-based speed recommendations |
+| [`timeweave/exports.py`](timeweave/exports.py) | Frame-aligned separate effect exports |
+| [`timeweave/core.py`](timeweave/core.py) | Photo Studio composition and moment selection |
+| [`web/`](web/) | Both studios, subject picker and processing inspector |
+| [`assets/`](assets/) | Bundled sample footage (when available) |
+| [`scripts/`](scripts/), [`tests/`](tests/) | Benchmarks, DAVIS adapter and automated tests |
+| [`docs/`](docs/) | Course proposal, report draft and presentation outline |
 
 ## References and course material
 
-- Course material on sequence models and video textures provides context for the time-based effect. Related work includes Schödl et al., *Video Textures* (SIGGRAPH 2000), Rav-Acha et al., *Making a Long Video Short: Dynamic Video Synopsis* (CVPR 2006), and chronophotography.
-- The video pipeline adapts classical camera alignment, shadow suppression, graph-cut refinement, and guided filtering. [OpenCV motion estimation](https://docs.opencv.org/4.x/d4/d2c/group__videostab__motion.html) · [Shadow suppression](https://vast.uccs.edu/~tboult/frame/horprasert/) · [GrabCut](https://www.microsoft.com/en-us/research/publication/grabcut-interactive-foreground-extraction-using-iterated-graph-cuts/) · [Guided image filtering](https://people.csail.mit.edu/kaiming/publications/eccv10guidedfilter.pdf)
-- The optional SAM path uses Meta’s video predictor. Robust Video Matting is related work on using temporal information to improve foreground extraction. [SAM 2](https://github.com/facebookresearch/sam2#video-prediction) · [Robust Video Matting](https://openaccess.thecvf.com/content/WACV2022/html/Lin_Robust_High-Resolution_Video_Matting_With_Temporal_Guidance_WACV_2022_paper.html)
-- Project materials for the course are available in the [proposal](docs/PROPOSAL.md), [report draft](docs/REPORT_DRAFT.md), and [presentation outline](docs/PRESENTATION_OUTLINE.md).
+**Visual effects and inspiration**
+
+- *Cyberpunk: Edgerunners* — visual inspiration for persistent afterimages, slowed world and flash deactivation.
+- [kevkinaeo, Sandevistan effect tutorial](https://www.instagram.com/reels/DUrmMqCkY-L/) — practical example cited in our original proposal.
+- Adobe After Effects: [Echo and other time effects](https://helpx.adobe.com/after-effects/desktop/apply-effects-and-animation-presets/list-of-effects/time-effects.html) — a practical comparison for conventional VFX workflows using layer-based editing.
+
+**Related research and algorithms**
+
+- Lu et al., [*Layered Neural Rendering for Retiming People in Video*](https://retiming.github.io/) (SIGGRAPH Asia 2020) — independent person retiming and subject-associated shadows/reflections. Our method uses pretrained segmentation and classical vision operations rather than fitting a new neural rendering model to every clip.
+- Schödl et al., *Video Textures* (SIGGRAPH 2000); Rav-Acha et al., *Making a Long Video Short: Dynamic Video Synopsis* (CVPR 2006); and chronophotography — related temporal composition techniques.
+- Meta, [SAM 2](https://github.com/facebookresearch/sam2#video-prediction) — prompt-based video segmentation and tracking.
+- [OpenCV documentation](https://docs.opencv.org/4.x/) — ORB, RANSAC homography and affine estimation, Lucas–Kanade and Farnebäck optical flow, morphology, connected components, warping and inpainting.
+- [GrabCut](https://www.microsoft.com/en-us/research/publication/grabcut-interactive-foreground-extraction-using-iterated-graph-cuts/) and [Guided image filtering](https://people.csail.mit.edu/kaiming/publications/eccv10guidedfilter.pdf) — related foreground extraction and refinement techniques used in the earlier pipeline.
