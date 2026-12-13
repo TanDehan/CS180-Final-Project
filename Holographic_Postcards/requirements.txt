@@ -1,9 +1,0 @@
-numpy>=1.24,<3
-opencv-python>=4.8
-Pillow>=10
-scipy>=1.11
-scikit-image>=0.21
-numba>=0.58
-imageio>=2.30
-requests>=2.31
-pytest>=8
