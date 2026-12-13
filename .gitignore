@@ -1,0 +1,3 @@
+.venv/Lib/
+outputs/
+timeweave/__pycache__/
