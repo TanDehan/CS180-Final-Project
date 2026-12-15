@@ -52,13 +52,13 @@ footer{border-top:1px solid var(--bd);margin-top:3em;padding:28px 0 48px;color:v
 <main class="w">
 <p class="lead">In <em>Cyberpunk: Edgerunners</em>, a character activates the Sandevistan and the world nearly stops while they keep moving, leaving a trail of glowing silhouettes. Editors recreate this by hand, frame by frame. We built a tool, <strong>Time Weaving</strong>, that does it automatically: click on a person in your own clip, and the app slows everything else, paints the ghost trail, and flashes into a superspeed replay.</p>
 
-<h2>The problem</h2>
+<h2>The Problem</h2>
 <p>The effect has two ingredients. First, a <strong>ghost trail</strong> of silhouettes that follows the main subject, showing the path they take while the ability is active. Second, <strong>everything except the subject slows down</strong>. Together they make the subject appear to move many times faster than the world around them.</p>
 <p>Today this is a manual pipeline in tools like After Effects: rotoscope the person, duplicate their poses, then retime layers separately. It works, but it is slow, and it needs a skilled editor for every clip. Our goal was simple to state: <em>make the whole thing one click and a few sliders.</em></p>
 <div class="call"><strong>The key trick, in one sentence.</strong> The person and the world are sampled from the same video on <em>different clocks</em>. At the default 1× subject speed and 0.1× world speed, the subject moves ten times faster <em>relative to the world</em>, while their real motion is never sped up or altered.</div>
 
 <h2>Data</h2>
-<p>There is no training dataset here. The input is a short clip, ideally 5–15 seconds, with a steady camera and a visible full-body subject. We shot our own footage: two people sparring outdoors, a person dodging a basketball, and an indoor dance. Pretrained SAM 2.1 Tiny does the segmentation, so our work is in everything built around it. For photo mode we also wrote a DAVIS 2017 adapter that measures mask IoU against ground-truth annotations, though the real-data numbers are still future work.</p>
+<p>There is no training dataset here. The input is a short clip, ideally 5–15 seconds, with a steady camera and a visible full-body subject. We shot our own footage: two people sparring outdoors, a person dodging a ball, and a person dodging nerf bullets. Pretrained SAM 2.1 Tiny does the segmentation, so our work is in everything built around it.</p>
 
 <h2>Method</h2>
 <p>Our pipeline has six stages. The figure shows four of the intermediate outputs it produces for one frame.</p>
@@ -78,7 +78,9 @@ footer{border-top:1px solid var(--bd);margin-top:3em;padding:28px 0 48px;color:v
 </ol>
 
 <h2>Results</h2>
-<p>These are real clips we shot ourselves, shown as the original next to the rendered result. The trails follow the main subject, the environment takes on the slowed green look, and the live person stays visually distinct. All loops play automatically.</p>
+<p>These are real clips we shot ourselves, shown as the original next to the rendered result. The trails follow the main subject, the environment takes on the slowed green look, and the live person stays visually distinct. 
+  These were generated within 3 to 5 minutes on CUDA. 
+</p>
 
 <figure>
   <div class="pair">
@@ -138,7 +140,9 @@ footer{border-top:1px solid var(--bd);margin-top:3em;padding:28px 0 48px;color:v
   <figcaption>Second sparring clip (Day with movement in background): The ghost trail follows the selected fighter and the live people stay in front of it. Then shows the sped up "real time" video.</figcaption>
 </figure>
 
-<p class="by">Our testing was qualitative, on a few real clips. We did not run a controlled comparison and do not claim the method works for every video.</p>
+<p>As for preference between our automated solution and manual editing, judgement is subjective. Therefore, a form of success for us would be the trail following 
+  the right person, having no missing limbs, and having a reasonable generation time. 
+</p>
 
 <h2>Insights</h2>
 <h3>1. Click-to-select beat background subtraction</h3>
