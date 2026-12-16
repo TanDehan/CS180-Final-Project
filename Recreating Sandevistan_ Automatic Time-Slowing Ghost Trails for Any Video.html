@@ -60,6 +60,8 @@ footer{border-top:1px solid var(--bd);margin-top:3em;padding:28px 0 48px;color:v
 <h2>Data</h2>
 <p>There is no training dataset here. The input is a short clip, ideally 5–15 seconds, with a steady camera and a visible full-body subject. We shot our own footage: two people sparring outdoors, a person dodging a ball, and a person dodging nerf bullets. Pretrained SAM 2.1 Tiny does the segmentation, so our work is in everything built around it.</p>
 
+<p>Our footage contains varying lighting conditions, movement speeds, backgrounds and interactions between people and objects. The successive video frames capture their appearance, positions and movement over time. Clear subject visibility and steady camera movement improve processing quality, while motion blur and occlusion make tracking and reconstruction more challenging. We use this footage for development and qualitative evaluation rather than model training.</p>
+
 <h2>Method</h2>
 <p>Our pipeline has six stages. The figure shows four of the intermediate outputs it produces for one frame.</p>
 <figure class="figure-grid method-grid" aria-label="Four intermediate outputs from the same frame">
@@ -81,6 +83,8 @@ footer{border-top:1px solid var(--bd);margin-top:3em;padding:28px 0 48px;color:v
 <p>These are real clips we shot ourselves, shown as the original next to the rendered result. The trails follow the main subject, the environment takes on the slowed green look, and the live person stays visually distinct. 
   These were generated within 3 to 5 minutes on CUDA. 
 </p>
+
+<p>We successfully developed a working prototype within the course project period. The main resources required are a CUDA-compatible GPU for efficient processing, the pretrained SAM 2.1 Tiny model, OpenCV and FFmpeg. No additional model training is required.</p>
 
 <figure>
   <div class="pair">
@@ -144,6 +148,8 @@ footer{border-top:1px solid var(--bd);margin-top:3em;padding:28px 0 48px;color:v
   the right person, having no missing limbs, and having a reasonable generation time. 
 </p>
 
+<p>We inspect intermediate segmentation masks, reconstructed backgrounds and individual visual layers to identify tracking errors, missing body regions and compositing artifacts before evaluating the final output. These provide early indications of potential failures in the pipeline.</p>
+
 <h2>Insights</h2>
 <h3>1. Click-to-select beat background subtraction</h3>
 <p>Our first approach was background subtraction. It worked for a lone, stationary-camera subject but could not tell two touching people apart: it picks the dominant moving blob. Point-prompted SAM lets the user say which object they mean, which is what made two-person scenes possible at all.</p>
@@ -184,6 +190,9 @@ footer{border-top:1px solid var(--bd);margin-top:3em;padding:28px 0 48px;color:v
 <tr><td>Shadows and reflections</td><td>Not decomposed into subject layers, so they can look inconsistent when retimed. (Lu et al., <a href="https://retiming.github.io/">Layered Neural Rendering for Retiming People</a>, handles this with a trained neural model.)</td></tr>
 <tr><td>Auto-tune speeds</td><td>A conservative heuristic from optical flow and clip length. Artistic quality is subjective.</td></tr>
 <tr><td>Testing</td><td>Automated tests use synthetic clips and a mocked SAM tracker. A long integration test could not finish in our last session, so we make no real-world quality guarantee.</td></tr></table></div>
+
+<h2>Future work</h2>
+<p>Our next experiment would be to render the same unseen video with and without adaptive ghost generation and temporal mask recovery, changing one component at a time. Comparing ghost distinctness, missing body regions and processing time would help isolate the contribution of each component. Further improvements include handling heavy occlusion, moving cameras, shadows and reflections, and refining automatic speed recommendations.</p>
 
 <h2>Our contribution</h2>
 <p>We did not invent segmentation, optical flow, or homography estimation. SAM 2, OpenCV and FFmpeg supply those. Our contribution is the <strong>integration</strong>: subject tracking, background reconstruction, independent clocks, occlusion-aware repair, adaptive ghost selection and compositing, wired into a semi-automated workflow where the user picks a subject and a few parameters, and the tool does the rest. We also used AI coding assistance, which the course encouraged, and took responsibility for the design decisions and the technical explanation above.</p>
